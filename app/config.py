@@ -82,7 +82,7 @@ class Settings:
         self.download_proxy = _env("DOWNLOAD_PROXY")
 
         # GitHub repository for update checks ("owner/name").
-        self.github_repo = _env("GITHUB_REPO", "WWS909/shortsrelay")
+        self.github_repo = _env("GITHUB_REPO", "WWS909/ClipFlow")
         self.github_branch = _env("GITHUB_BRANCH", "main")
         self.github_token = _env("GITHUB_TOKEN")
 

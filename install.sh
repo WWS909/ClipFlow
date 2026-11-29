@@ -17,7 +17,7 @@
 # =============================================================================
 set -Eeuo pipefail
 
-GITHUB_REPO="${RELAY_GITHUB_REPO:-WWS909/shortsrelay}"
+GITHUB_REPO="${RELAY_GITHUB_REPO:-WWS909/ClipFlow}"
 REPO_URL="https://github.com/$GITHUB_REPO.git"
 BRANCH="${RELAY_BRANCH:-main}"
 TG_API="${TG_API_BASE:-https://api.telegram.org}"
