@@ -1,0 +1,1491 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>ShortsRelay</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;800&family=Golos+Text:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root {
+  --bg: #050506;            /* real black with a cold tint */
+  --panel: #0f0f12;
+  --panel-2: #16161a;
+  --line: #222228;
+  --line-2: #2e2e36;
+  --text: #f1f1ee;
+  --muted: #8d8d95;         /* 6.3:1 on --bg */
+  --faint: #5c5c64;
+  --accent: #d4ff3a;        /* signal lime: the one accent */
+  --accent-ink: #0a0d00;    /* text on the accent */
+  --accent-text: #d4ff3a;   /* the accent used as text */
+  --danger: #ff5b4d;
+  --danger-bg: #2a0f0c;
+  --ok: #f1f1ee;
+  --overlay: rgba(0, 0, 0, .72);
+  --r-lg: 18px; --r-md: 12px; --r-sm: 8px;
+  --head: "Unbounded", "Golos Text", system-ui, sans-serif;
+  --body: "Golos Text", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --safe-b: env(safe-area-inset-bottom, 0px);
+}
+:root[data-theme="light"] {
+  --bg: #f4f4f0; --panel: #ffffff; --panel-2: #ececE6; --line: #dcdcd4; --line-2: #c9c9c0;
+  --text: #0d0d10; --muted: #5b5b62; --faint: #8a8a90;
+  --accent: #d4ff3a; --accent-ink: #0a0d00; --accent-text: #4a6400;
+  --danger: #c62d1f; --danger-bg: #fbe7e4; --overlay: rgba(10, 10, 12, .45);
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+body {
+  font: 15px/1.45 var(--body); -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+  min-height: 100vh; padding-bottom: calc(76px + var(--safe-b));
+}
+h1, h2, h3 { font-family: var(--head); font-weight: 800; letter-spacing: -0.01em; margin: 0; text-wrap: balance; }
+h1 { font-size: 22px; line-height: 1.15; }
+h2 { font-size: 15px; font-weight: 800; }
+p { margin: 0; text-wrap: pretty; }
+button, input, select, textarea { font: inherit; color: inherit; }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); }
+.faint { color: var(--faint); }
+.danger { color: var(--danger); }
+.accent { color: var(--accent-text); }
+.wrap { padding: 16px 16px 24px; max-width: 640px; margin: 0 auto; }
+.row { display: flex; align-items: center; gap: 12px; }
+.grow { flex: 1; min-width: 0; }
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.small { font-size: 13px; }
+.tiny { font-size: 12px; }
+svg.i { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.6;
+        stroke-linecap: round; stroke-linejoin: round; flex: none; }
+svg.i.s { width: 16px; height: 16px; }
+
+/* ---------- top bar */
+.top { display: flex; align-items: center; gap: 12px; padding: 14px 16px 6px; max-width: 640px; margin: 0 auto; }
+.top h1 { flex: 1; }
+.brand { font-family: var(--head); font-weight: 800; font-size: 15px; letter-spacing: -0.01em; }
+
+/* ---------- tabs */
+.tabs {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+  display: grid; grid-template-columns: repeat(5, 1fr);
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border-top: 1px solid var(--line); padding: 6px 4px calc(6px + var(--safe-b));
+}
+.tab { background: none; border: 0; display: flex; flex-direction: column; align-items: center; gap: 3px;
+       padding: 6px 0 4px; color: var(--faint); font-size: 11px; min-height: 48px;
+       transition: color .15s ease; position: relative; }
+.tab[aria-current="page"] { color: var(--text); }
+.tab[aria-current="page"]::before { content: ""; position: absolute; top: -7px; left: 30%; right: 30%;
+       height: 2px; background: var(--accent); border-radius: 2px; }
+.tab .badge { position: absolute; top: 2px; left: calc(50% + 6px); min-width: 16px; height: 16px; padding: 0 4px;
+       border-radius: 8px; background: var(--accent); color: var(--accent-ink); font: 600 10px/16px var(--mono); }
+
+/* ---------- blocks */
+.section { margin-top: 22px; }
+.section > .head { display: flex; align-items: baseline; gap: 8px; margin: 0 2px 10px; }
+.section > .head h2 { flex: 1; }
+.list { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
+.item { display: flex; align-items: center; gap: 12px; padding: 12px 14px; min-height: 52px; width: 100%;
+        background: none; border: 0; text-align: left; position: relative; }
+.item + .item::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; height: 1px; background: var(--line); }
+button.item { cursor: pointer; transition: background-color .12s ease; }
+button.item:active { background: var(--panel-2); }
+.item .sub { font-size: 13px; color: var(--muted); margin-top: 1px; }
+.chev { color: var(--faint); }
+.empty { padding: 28px 18px; text-align: center; color: var(--muted); }
+.empty h2 { color: var(--text); margin-bottom: 6px; }
+
+.note { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: var(--r-md);
+        background: var(--panel); border: 1px solid var(--line); font-size: 13px; }
+.note.bad { background: var(--danger-bg); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
+.note.bad svg { color: var(--danger); }
+.notes { display: grid; gap: 8px; margin-top: 12px; }
+
+/* ---------- buttons */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px;
+       padding: 0 16px; border-radius: var(--r-md); border: 1px solid var(--line-2); background: var(--panel);
+       font-weight: 600; cursor: pointer; transition: transform .12s ease, background-color .12s ease, opacity .12s ease; }
+.btn:active { transform: scale(.96); }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.btn.danger { color: var(--danger); }
+.btn.ghost { background: none; border-color: transparent; }
+.btn.block { width: 100%; }
+.btn.sm { min-height: 36px; padding: 0 12px; font-size: 13px; border-radius: var(--r-sm); }
+.btn[disabled] { opacity: .45; pointer-events: none; }
+.btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.btns > .btn { flex: 1 1 auto; }
+.icon-btn { width: 44px; height: 44px; display: inline-grid; place-items: center; border-radius: 50%;
+            background: none; border: 0; color: var(--text); cursor: pointer; transition: transform .12s ease; }
+.icon-btn:active { transform: scale(.96); }
+
+/* ---------- switch */
+.switch { position: relative; width: 46px; height: 28px; flex: none; }
+.switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; z-index: 1; }
+.switch span { position: absolute; inset: 0; border-radius: 14px; background: var(--line-2);
+               transition: background-color .18s ease; }
+.switch span::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%;
+               background: var(--text); transition: transform .18s ease; }
+.switch input:checked + span { background: var(--accent); }
+.switch input:checked + span::after { transform: translateX(18px); background: var(--accent-ink); }
+.switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---------- forms */
+.field { display: block; padding: 10px 14px; position: relative; }
+.field + .field::before, .item + .field::before, .field + .item::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; height: 1px; background: var(--line); }
+.field > .lbl { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.field input:not([type=checkbox]):not([type=range]), .field select, .field textarea {
+  width: 100%; background: transparent; border: 0; outline: none; padding: 2px 0; font-size: 15px; }
+.field textarea { resize: vertical; min-height: 72px; line-height: 1.4; }
+.field select { appearance: none; -webkit-appearance: none; }
+.field input::placeholder, .field textarea::placeholder { color: var(--faint); }
+.field input[type=range] { width: 100%; accent-color: var(--accent); }
+.field .hint { font-size: 12px; color: var(--faint); margin-top: 4px; }
+.cap { font-size: 12px; color: var(--muted); margin: 8px 4px 0; }
+.seg { display: flex; padding: 3px; gap: 3px; background: var(--panel-2); border-radius: var(--r-md); }
+.seg button { flex: 1; border: 0; background: none; border-radius: calc(var(--r-md) - 3px); min-height: 34px;
+              color: var(--muted); font-weight: 600; font-size: 13px; transition: background-color .15s ease, color .15s ease; }
+.seg button[aria-pressed="true"] { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.35); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chip { border: 1px solid var(--line-2); background: none; border-radius: 999px; padding: 4px 10px;
+        font: 12px var(--mono); color: var(--muted); }
+.check { display: flex; align-items: center; gap: 12px; padding: 12px 14px; position: relative; cursor: pointer; }
+.check + .check::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; height: 1px; background: var(--line); }
+.box { width: 22px; height: 22px; border-radius: 7px; border: 1.5px solid var(--line-2); display: grid; place-items: center; flex: none;
+       transition: background-color .15s ease, border-color .15s ease; }
+.check input { position: absolute; opacity: 0; pointer-events: none; }
+.check input:checked + .box { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.check input:not(:checked) + .box svg { opacity: 0; }
+
+/* ---------- on-air (home) */
+.next { margin-top: 14px; padding: 18px; border-radius: var(--r-lg); background: var(--panel); border: 1px solid var(--line); }
+.next .time { font: 600 44px/1 var(--mono); letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.next .when { color: var(--accent-text); font: 600 13px var(--mono); }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 14px; border: 1px solid var(--line);
+         border-radius: var(--r-lg); overflow: hidden; }
+.stats > button { border: 0; background: var(--panel); padding: 12px 10px; text-align: left; position: relative; cursor: pointer; }
+.stats > button + button::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 1px; background: var(--line); }
+.stats b { display: block; font: 600 20px var(--mono); font-variant-numeric: tabular-nums; }
+.stats span { font-size: 12px; color: var(--muted); }
+.farmcard { display: block; width: 100%; text-align: left; margin-top: 10px; padding: 12px 14px;
+            border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel); cursor: pointer; color: inherit; }
+.hbar { display: flex; height: 8px; border-radius: 6px; overflow: hidden; gap: 2px; }
+.hbar > span { min-width: 4px; }
+.hchips { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 10px; }
+.hchip { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 5px; }
+.hdot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.adot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.rail { position: relative; padding-left: 4px; }
+.slot { display: grid; grid-template-columns: 52px 18px 1fr; gap: 0 8px; align-items: start; padding: 8px 0; }
+.slot > div:last-child { min-width: 0; }
+.slot .t { font: 13px var(--mono); color: var(--muted); padding-top: 2px; font-variant-numeric: tabular-nums; }
+.slot .dot { width: 10px; height: 10px; border-radius: 50%; margin: 6px auto 0; border: 2px solid var(--muted); position: relative; }
+.slot .dot.done { background: var(--text); border-color: var(--text); }
+.slot .dot.next { border-color: var(--accent); background: var(--accent); }
+.slot .dot.bad { border-color: var(--danger); }
+.slot:not(:last-child) .dot::after { content: ""; position: absolute; left: 50%; top: 10px; width: 1px; height: 42px;
+         background: var(--line-2); transform: translateX(-50%); }
+.working { display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--muted); margin-top: 12px; }
+.pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .25; } }
+
+/* ---------- thumbs & posts */
+.thumb { width: 42px; aspect-ratio: 9/16; border-radius: var(--r-sm); background: var(--panel-2); object-fit: cover; flex: none;
+         outline: 1px solid rgba(255,255,255,.1); outline-offset: -1px; }
+:root[data-theme="light"] .thumb { outline-color: rgba(0,0,0,.1); }
+.tag { display: inline-block; padding: 1px 7px; border-radius: 6px; font: 600 11px var(--mono);
+       border: 1px solid var(--line-2); color: var(--muted); }
+.tag.on { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.tag.bad { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.route { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); flex-wrap: wrap; margin-top: 2px; }
+.player { width: 100%; max-height: 62vh; aspect-ratio: 9/16; background: #000; border-radius: var(--r-lg); display: block; object-fit: contain; }
+
+/* ---------- sheets */
+.sheet { position: fixed; inset: 0; z-index: 40; background: var(--bg); overflow-y: auto; -webkit-overflow-scrolling: touch;
+         padding-bottom: calc(24px + var(--safe-b)); transform: translateY(16px); opacity: 0;
+         transition: transform .22s cubic-bezier(.2,.8,.2,1), opacity .18s ease-out; }
+.sheet.open { transform: none; opacity: 1; }
+.sheet.closing { transform: translateY(8px); opacity: 0; transition: transform .16s ease-out, opacity .14s ease-out; }
+.sheet .bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 4px;
+              padding: 8px 8px 8px 4px; background: color-mix(in srgb, var(--bg) 92%, transparent);
+              backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom: 1px solid var(--line); }
+.sheet .bar h1 { font-size: 16px; flex: 1; }
+
+/* remote browser */
+.remote { position: fixed; inset: 0; z-index: 60; background: #000; display: flex; flex-direction: column; }
+.remote .screen { flex: 1; display: grid; place-items: center; overflow: hidden; position: relative; touch-action: none; }
+.remote img { max-width: 100%; max-height: 100%; user-select: none; -webkit-user-drag: none; display: block; }
+.remote .tools { display: flex; gap: 6px; padding: 8px; background: #0f0f12; border-top: 1px solid #222228; flex-wrap: wrap; }
+.remote .tools input { flex: 1 1 140px; min-height: 40px; border-radius: 10px; border: 1px solid #2e2e36; background: #050506; color: #f1f1ee; padding: 0 12px; }
+.remote .tools .btn { min-height: 40px; padding: 0 12px; color: #f1f1ee; background: #16161a; border-color: #2e2e36; }
+.remote .tools .btn.primary { background: var(--accent); color: var(--accent-ink); }
+.remote .url { color: #8d8d95; font: 12px var(--mono); padding: 6px 12px; background: #0f0f12; border-bottom: 1px solid #222228; }
+
+/* toast */
+.toast { position: fixed; left: 50%; bottom: calc(86px + var(--safe-b)); z-index: 80; transform: translate(-50%, 8px);
+         background: var(--text); color: var(--bg); padding: 10px 14px; border-radius: var(--r-md); font-size: 14px;
+         max-width: calc(100% - 32px); opacity: 0; pointer-events: none; transition: opacity .18s ease, transform .18s ease; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.bad { background: var(--danger); color: #fff; }
+
+.spin { width: 18px; height: 18px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.skeleton { height: 56px; border-radius: var(--r-lg); background: var(--panel); border: 1px solid var(--line); margin-top: 10px; }
+
+/* one staged entrance per session */
+.enter > * { animation: rise .5s cubic-bezier(.2,.8,.2,1) both; }
+.enter > *:nth-child(2) { animation-delay: .08s; } .enter > *:nth-child(3) { animation-delay: .16s; }
+.enter > *:nth-child(4) { animation-delay: .24s; } .enter > *:nth-child(n+5) { animation-delay: .32s; }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+.assets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 10px; }
+.asset { position: relative; border-radius: var(--r-md); overflow: hidden; background: var(--panel-2); aspect-ratio: 1;
+         border: 2px solid transparent; padding: 0; cursor: pointer; }
+.asset img, .asset video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.asset .nm { position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 6px; font-size: 11px; background: rgba(0,0,0,.6); color: #fff;
+             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.asset[aria-pressed="true"] { border-color: var(--accent); }
+.asset.add { display: grid; place-items: center; color: var(--muted); border: 1.5px dashed var(--line-2); }
+.windows .win { display: flex; align-items: center; gap: 8px; padding: 8px 14px; }
+.windows input[type=time] { background: var(--panel-2); border: 0; border-radius: 8px; padding: 6px 8px; font-family: var(--mono); }
+.bars { display: flex; align-items: flex-end; gap: 4px; height: 120px; padding: 14px 14px 0; }
+.bars .b { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; min-width: 0; }
+.bars .b i { display: block; width: 100%; max-width: 26px; background: var(--accent); border-radius: 5px 5px 2px 2px; min-height: 2px; }
+.bars .b.zero i { background: var(--line-2); }
+.bars-x { display: flex; gap: 4px; padding: 6px 14px 12px; }
+.bars-x span { flex: 1; text-align: center; font: 10px var(--mono); color: var(--faint); min-width: 0; overflow: hidden; }
+.big { font: 600 28px var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.pchip { display: inline-flex; align-items: center; gap: 8px; max-width: 52%; min-height: 36px; padding: 0 10px 0 8px;
+         border-radius: 999px; border: 1px solid var(--line-2); background: var(--panel); font-weight: 600; font-size: 13px; cursor: pointer;
+         transition: transform .12s ease; }
+.pchip:active { transform: scale(.96); }
+.pdot { width: 12px; height: 12px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); }
+.pavatar { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font: 800 14px var(--head); color: #0a0a0a; flex: none; }
+.swatches { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 6px; }
+.swatch { width: 30px; height: 30px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; position: relative; }
+.swatch[aria-pressed="true"] { border-color: var(--text); }
+.color-in { display: flex; align-items: center; gap: 10px; }
+.color-in input[type=color] { width: 32px; height: 32px; border: 0; padding: 0; background: none; border-radius: 8px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-air" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7M5.6 18.4a9 9 0 0 1 0-12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></symbol>
+    <symbol id="i-route" viewBox="0 0 24 24"><circle cx="5" cy="6" r="2.2"/><circle cx="19" cy="18" r="2.2"/><path d="M7.2 6H15a3.5 3.5 0 0 1 0 7H9a3.5 3.5 0 0 0 0 7h7.8"/></symbol>
+    <symbol id="i-queue" viewBox="0 0 24 24"><rect x="4" y="3.5" width="9" height="17" rx="2"/><path d="M17 6.5h3M17 12h3M17 17.5h3"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18.5" cy="12" r="1.3"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4L12 4z"/><path d="M12 10v4.5M12 17.2v.1"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5.5v13M15 5.5v13"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15.5V4.5M7.5 9 12 4.5 16.5 9M4.5 15v3.5a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5V15"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 11A7.5 7.5 0 0 0 6.2 6.5L4.5 8.2M4.5 4.5v3.7h3.7M4.5 13a7.5 7.5 0 0 0 13.3 4.5l1.7-1.7M19.5 19.5v-3.7h-3.7"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="3.5"/><path d="m10.5 12.5 8-8M16 7l2.5 2.5M14 9l2 2"/></symbol>
+    <symbol id="i-film" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M7.5 4.5v15M16.5 4.5v15M3.5 9.5h4M3.5 14.5h4M16.5 9.5h4M16.5 14.5h4"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m4 17 5-4.5 4 3.5 2.5-2 4.5 3.5"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h.1M4.5 12h.1M4.5 17.5h.1"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 18.5V7a2.5 2.5 0 0 1 2.5-2.5h9A2.5 2.5 0 0 1 19 7v6.5a2.5 2.5 0 0 1-2.5 2.5H9z"/></symbol>
+    <symbol id="i-team" viewBox="0 0 24 24"><circle cx="9" cy="9" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0M15.5 6.5a3 3 0 0 1 0 5.5M17.5 14.2A5.5 5.5 0 0 1 20.5 19"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M20.5 12h-2.2M5.7 12H3.5M18 6l-1.6 1.6M7.6 16.4 6 18M18 18l-1.6-1.6M7.6 7.6 6 6"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4.5 12h15M14 6.5l5.5 5.5-5.5 5.5"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4.5v15M6.5 14l5.5 5.5 5.5-5.5"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19.5v-15M6.5 10 12 4.5l5.5 5.5"/></symbol>
+    <symbol id="i-enter" viewBox="0 0 24 24"><path d="M19.5 5v7a2 2 0 0 1-2 2h-13M8.5 10l-4 4 4 4"/></symbol>
+    <symbol id="i-del" viewBox="0 0 24 24"><path d="M9 5.5h10.5v13H9L3.5 12z"/><path d="m12 9.5 5 5M17 9.5l-5 5"/></symbol>
+  </defs>
+</svg>
+<div id="view"></div>
+<nav class="tabs" id="tabs"></nav>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+const tg = window.Telegram && window.Telegram.WebApp;
+const INIT = (tg && tg.initData) || "";
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const icon = (n, cls = "") => `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+
+/* ---------------------------------------------------------------- texts */
+const T = {
+ru: {
+  air: "Эфир", channels: "Каналы", queue: "Очередь", accounts: "Аккаунты", more: "Ещё",
+  next_post: "Следующая публикация", nothing_next: "В расписании пусто", in: "через", now: "сейчас",
+  approval: "Одобрить", scheduled: "В плане", published: "Вышло", failed: "Ошибки",
+  today_rail: "Ближайшие", recent: "Последние", processing: "Монтирую", publishing: "Публикую",
+  paused_all: "Всё на паузе", pause: "Пауза", resume: "Продолжить",
+  new_channel: "Новый канал", no_channels: "Каналов пока нет", no_channels_hint: "Канал — это откуда брать видео и в какие аккаунты выкладывать.",
+  add: "Добавить", save: "Сохранить", delete: "Удалить", cancel: "Отмена", done: "Готово", close: "Закрыть",
+  name: "Название", source: "Источник", manual: "Вручную", link_or_name: "Ссылка или @имя",
+  only_shorts: "Только Shorts", since: "Брать видео", since_now: "Начиная с этого момента", since_date: "Опубликованные после",
+  max_dur: "Не длиннее, сек", max_dur_hint: "0 — любой длины", poll_every: "Проверять каждые, мин",
+  where: "Куда выкладывать", no_accounts_yet: "Сначала добавь аккаунт во вкладке «Аккаунты».",
+  approval_mode: "Сначала показывать мне", approval_hint: "Готовое видео приходит в тему канала с кнопками. Без этого — сразу в расписание.",
+  caption: "Подпись", caption_tpl: "Шаблон подписи", hashtags: "Хэштеги", strip: "Убирать из названия",
+  montage: "Монтаж", no_montage: "Без монтажа", schedule: "Расписание", windows: "Когда можно публиковать",
+  add_window: "Ещё промежуток", per_day: "В день на аккаунт", gap: "Пауза между постами, мин", jitter: "Случайный разброс, мин",
+  yt_options: "Для YouTube", visibility: "Видимость", public: "Открытый", unlisted: "По ссылке", private: "Закрытый",
+  kids: "Для детей", check_now: "Проверить сейчас", add_by_link: "Видео по ссылке", upload_video: "Загрузить видео",
+  enabled: "Канал включён", topic_hint: "Под канал создаётся своя тема в группе Telegram.",
+  status_approval: "ждёт", status_scheduled: "в плане", status_published: "вышло", status_failed: "ошибка",
+  status_skipped: "пропущено", status_publishing: "идёт", queue_empty: "Здесь пусто",
+  publish: "Опубликовать", publish_now: "Сейчас", skip: "Пропустить", retry: "Повторить", save_caption: "Сохранить подпись",
+  open_post: "Открыть пост", error: "Ошибка", screenshot: "Снимок страницы при ошибке", attempts: "попыток",
+  source_videos: "Видео из источников", items_failed: "Не обработались", processing_now: "В работе",
+  farm: "Пачкой", farm_import: "Импорт из файла", farm_edit: "Изменить профили",
+  farm_import_hint: "ZIP с cookies-файлами (по одному аккаунту на файл или по папке на аккаунт — в папке можно положить meta.json {nickname, bio, proxy} и avatar.png).",
+  farm_pick: "Выбрать аккаунты",
+  farm_nickname: "Новое имя (TikTok)", farm_bio: "Новое описание",
+  farm_gap: "Пауза между аккаунтами, мин",
+  farm_start: "Запустить", farm_stop: "Остановить",
+  farm_running: "Выполняется: {done} из {total}",
+  farm_imported: "Добавлено: {ok}. С ошибками: {err}.",
+  farm_nothing: "Ничего не выбрано.",
+  farm_hint_edit: "Для каждого аккаунта откроется браузер по очереди. Аватарка подхватится, если лежала рядом с cookies в пачке.",
+  farm_proxies: "Раздать прокси",
+  farm_proxies_hint: "Список прокси, по одному на строку. Поддерживается host:port, host:port:user:pass и полный URL (http://user:pass@host:port).",
+  farm_proxy_mode: "Режим",
+  farm_proxy_one: "По одному на аккаунт",
+  farm_proxy_rr: "По кругу",
+  farm_proxy_pool: "Все — пул (ротация при ошибке)",
+  farm_proxies_done: "Разложено на {n} аккаунтов.",
+  search_accs: "Поиск по имени",
+  make_banner: "Сделать баннер",
+  banner_text: "Текст", banner_emoji: "Эмодзи",
+  banner_bg: "Фон", banner_fg: "Текст (цвет)", banner_shape: "Форма",
+  banner_shape_pill: "Пилюля", banner_shape_card: "Карточка", banner_shape_ribbon: "Лента",
+  banner_preset: "Готовая тема",
+  banner_render: "Создать",
+  banner_created: "Баннер создан",
+  add_account: "Новый аккаунт", platform: "Площадка", method: "Способ", web: "Через браузер", api: "Официальный API",
+  proxy: "Прокси", proxy_hint: "http://логин:пароль@адрес:порт — нужен, если сервер в России",
+  own_brand: "Отмечать как продвижение своего бизнеса", sign_in: "Войти", import_cookies: "Импорт cookies",
+  check: "Проверить", paused_acc: "Аккаунт на паузе", signed: "вход сохранён", not_signed: "не выполнен вход",
+  st_ok: "работает", st_expired: "вход слетел", st_new: "не проверен", st_error: "ошибка",
+  farm_health: "Аккаунты", h_ok: "живые", h_expired: "слетели", h_cooldown: "на паузе", h_paused: "стоп", h_low_reach: "охват", h_new: "новые",
+  web_warn: "Загрузка через браузер нарушает правила площадки: аккаунт могут ограничить. Проверь сначала на запасном.",
+  api_hint: "Нужно приложение на developers.tiktok.com и ключи в Настройках. Без проверки TikTok посты будут приватными, а режим «Черновик» кладёт видео во входящие TikTok — опубликуешь одним нажатием.",
+  api_mode: "Режим", inbox: "Черновик во входящих", direct: "Сразу публиковать", connect_tiktok: "Подключить TikTok",
+  cookies_title: "Импорт cookies", cookies_hint: "Вставь cookies.txt или JSON из расширения Cookie-Editor, выгруженные со страницы, где ты вошёл в аккаунт.",
+  remote_title: "Вход в аккаунт", type_here: "Текст для поля", send: "Ввести",
+  remote_hint: "Нажимай прямо на картинку. Когда войдёшь — «Готово».",
+  presets: "Монтаж", files: "Файлы", history: "История", group: "Группа Telegram", team: "Команда",
+  settings: "Настройки", updates: "Обновления", new_preset: "Новый пресет",
+  basics: "Основа", format_lbl: "Формат", vertical: "Вертикаль 9:16", keep: "Как есть", blur_bg: "Размытый фон для горизонтальных",
+  loudnorm: "Выравнивать громкость", trim_start: "Обрезать начало, сек", trim_end: "Обрезать конец, сек",
+  banner: "Баннер посреди видео", banner_hint: "Кадр замирает, поверх появляется баннер, потом видео идёт дальше.",
+  file: "Файл", when: "Когда", middle: "Посередине", at_second: "На секунде", random: "Случайно",
+  from_s: "С секунды", to_s: "До секунды", duration: "Длительность, сек", anim: "Появление",
+  fade: "Проявление", slide: "Выезд", pop: "Подскок", none: "Без", dim: "Затемнение фона", size: "Размер",
+  position: "Положение", center: "Центр", top_pos: "Верх", bottom_pos: "Низ", sound: "Звук на паузе",
+  silence: "Тишина", own_sound: "Свой звук", banner_sound: "Звук баннера", logo: "Логотип в углу", corner: "Угол",
+  opacity: "Непрозрачность", end_banner: "Баннер в конце", every_part: "В каждой части",
+  intro: "Заставка с названием", intro_text: "Текст", bg_color: "Фон", text_color: "Цвет текста",
+  voice: "Озвучить название", voice_name: "Голос", subtitles: "Субтитры", language: "Язык", auto: "Авто",
+  model: "Модель", words: "Слов в строке", uppercase: "Заглавными", outline: "Обводка",
+  sub_missing: "На сервере не установлен faster-whisper: включи при установке (INSTALL_WHISPER=1).",
+  tts_missing: "На сервере нет edge-tts — заставка будет без голоса.",
+  parts: "Нарезка на части", part_len: "Длина части, сек", min_last: "Короче этого — склеить, сек",
+  label: "Надпись", label_secs: "Показывать, сек", preview: "Проверить на тестовом видео", preview_wait: "Монтирую пример…",
+  choose_file: "Выбрать файл", upload: "Загрузить", no_files: "Загрузи картинку, видео или звук.",
+  timezone: "Часовой пояс", keep_days: "Хранить файлы, дней", max_attempts: "Попыток публикации",
+  interface_lang: "Язык", notify_published: "Сообщать о каждой публикации", tiktok_api: "TikTok API",
+  client_key: "Client key", client_secret: "Client secret", redirect: "Redirect URI для TikTok",
+  downloads: "Скачивание", dl_cookies: "Cookies для скачивания", dl_cookies_hint: "Если YouTube просит войти с адреса сервера: вставь cookies.txt с youtube.com.",
+  update_ytdlp: "Обновить yt-dlp", tools: "На сервере", group_none: "Группа не подключена",
+  group_steps: "1. Создай группу и включи в ней «Темы».\n2. Добавь бота и сделай админом с правом «Управление темами».\n3. Напиши в группе /setup.",
+  group_on: "Подключена", disconnect: "Отключить", owners: "Владельцы", members: "Участники",
+  role: "Роль", add_member: "Добавить по Telegram ID", r_admin: "Админ", r_editor: "Редактор", r_viewer: "Только смотрит",
+  version: "Версия", latest: "На GitHub", check_updates: "Проверить", run_update: "Обновить",
+  up_to_date: "Последняя версия", whats_new: "Что нового", no_updater: "Обновление из приложения появится после установки скриптом.",
+  saved: "Сохранено", deleted: "Удалено", sure: "Точно удалить?", loading: "Загрузка…",
+  no_access: "Нет доступа", open_in_tg: "Открой приложение из Telegram — через кнопку в боте.",
+  part: "часть", sec: "с", min: "мин", h: "ч", d: "дн", warn_title: "Нужно внимание",
+  disk: "Свободно на диске", events_empty: "Пока ничего не происходило", all: "Все", errors_only: "Ошибки",
+  approved_toast: "Одобрено", skipped_toast: "Пропущено", added_items: "Новых видео: {n}", no_new: "Новых видео нет",
+  w_no_token: "Не задан BOT_TOKEN — бот не работает", w_not_https: "Адрес не https — Telegram не откроет мини-приложение",
+  w_expired: "Вход слетел: {arg} — зайди заново во вкладке «Аккаунты»", w_no_group: "Группа Telegram не подключена — сообщения идут тебе в личку",
+  w_disk: "Мало места на диске: {arg}", i_new: "в очереди", i_downloading: "скачиваю", i_processing: "монтирую",
+  profiles: "Профили", all_profiles: "Все профили", new_profile: "Новый профиль", profile: "Профиль",
+  color: "Цвет", default_hashtags: "Хэштеги по умолчанию для новых каналов", pcount: "{c} кан. · {a} акк.",
+  profiles_hint: "Профиль — отдельный набор аккаунтов, каналов, пресетов и файлов. Например, под каждый проект.",
+  profile_group_hint: "Своя группа для профиля: в группе напиши /setup и выбери этот профиль. Без неё — общая группа.",
+  member_profiles: "Доступ к профилям", every_profile: "ко всем",
+  stats: "Статистика", comments: "комментариев", views: "просмотров", views_cap: "Просмотры", likes: "лайков", posts_n: "постов", week_views: "Просмотры за 7 дней",
+  days7: "7 дней", days30: "30 дней", top_posts: "Лучшие посты", by_channel: "По каналам", by_account: "По аккаунтам",
+  ab_test: "A/B баннеров", avg_views: "в среднем", best: "лучше", refresh_stats: "Обновить цифры", no_stats: "Пока нечего считать — цифры появятся после первых публикаций.",
+  approve_all: "Одобрить все", today: "Сегодня", tomorrow: "Завтра", acc_per_day: "Не больше постов в день", acc_per_day_hint: "0 — как в расписании канала",
+  variants: "Варианты для A/B", variants_hint: "Ролики получают баннеры по очереди; какой лучше — видно в Статистике.",
+  report_hour: "Отчёт за день, час", report_hour_hint: "-1 — не присылать", report_now: "Прислать отчёт сейчас",
+  jobs: "Фоновые задачи", job_ok: "ок",
+  w_cooldown: "На паузе после ошибок: {arg}", w_low_reach: "Почти нет просмотров: {arg} — похоже на теневой бан, сделай перерыв",
+  w_shared_ip: "{arg} выходят с одного адреса — дай каждому аккаунту свой прокси",
+  safety: "Безопасность", warmup: "Прогрев нового аккаунта", warmup_hint: "Первая неделя — 1 пост в день, вторая — 2, дальше как в расписании. Перед подключением аккаунт стоит вести вручную пару недель.",
+  warmup_day: "прогрев: день {d} из {t}", cooldown_until: "пауза до {t}", low_reach_tag: "мало просмотров",
+  pause_low: "Ставить на паузу, если почти нет просмотров", reach_min: "«Почти нет» — меньше просмотров за пост",
+  resume_acc: "Снять паузу", delay: "Ждать после выхода оригинала, мин", delay_hint: "Пусть исходный ролик наберёт просмотры первым. 0 — не ждать.",
+  tags_many: "Больше 5 хэштегов TikTok может принять за спам", stats_hint: "Цифры берутся с открытых страниц постов раз в несколько часов.",
+},
+en: {
+  air: "On air", channels: "Channels", queue: "Queue", accounts: "Accounts", more: "More",
+  next_post: "Next post", nothing_next: "Nothing scheduled", in: "in", now: "now",
+  approval: "Approve", scheduled: "Scheduled", published: "Published", failed: "Failed",
+  today_rail: "Coming up", recent: "Latest", processing: "Editing", publishing: "Publishing",
+  paused_all: "Everything is paused", pause: "Pause", resume: "Resume",
+  new_channel: "New channel", no_channels: "No channels yet", no_channels_hint: "A channel says where videos come from and which accounts they go to.",
+  add: "Add", save: "Save", delete: "Delete", cancel: "Cancel", done: "Done", close: "Close",
+  name: "Name", source: "Source", manual: "Manual", link_or_name: "Link or @name",
+  only_shorts: "Shorts only", since: "Take videos", since_now: "From now on", since_date: "Published after",
+  max_dur: "At most, seconds", max_dur_hint: "0 — any length", poll_every: "Check every, minutes",
+  where: "Publish to", no_accounts_yet: "Add an account in the Accounts tab first.",
+  approval_mode: "Show me first", approval_hint: "Finished videos come to the channel's topic with buttons. Without it they go straight to the schedule.",
+  caption: "Caption", caption_tpl: "Caption template", hashtags: "Hashtags", strip: "Remove from titles",
+  montage: "Montage", no_montage: "No montage", schedule: "Schedule", windows: "When posting is allowed",
+  add_window: "Another range", per_day: "Per day per account", gap: "Gap between posts, min", jitter: "Random shift, min",
+  yt_options: "For YouTube", visibility: "Visibility", public: "Public", unlisted: "Unlisted", private: "Private",
+  kids: "Made for kids", check_now: "Check now", add_by_link: "Video by link", upload_video: "Upload video",
+  enabled: "Channel on", topic_hint: "The channel gets its own topic in the Telegram group.",
+  status_approval: "waiting", status_scheduled: "planned", status_published: "out", status_failed: "failed",
+  status_skipped: "skipped", status_publishing: "going", queue_empty: "Nothing here",
+  publish: "Publish", publish_now: "Now", skip: "Skip", retry: "Retry", save_caption: "Save caption",
+  open_post: "Open the post", error: "Error", screenshot: "The page when it failed", attempts: "tries",
+  source_videos: "Videos from sources", items_failed: "Not processed", processing_now: "In progress",
+  farm: "Bulk", farm_import: "Import from a file", farm_edit: "Edit profiles",
+  farm_import_hint: "A zip of cookies files (one per account, or a folder per account — put a meta.json with {nickname, bio, proxy} and an avatar.png next to the cookies).",
+  farm_pick: "Pick accounts",
+  farm_nickname: "New display name (TikTok)", farm_bio: "New bio",
+  farm_gap: "Gap between accounts, min",
+  farm_start: "Start", farm_stop: "Stop",
+  farm_running: "Running: {done} of {total}",
+  farm_imported: "Added: {ok}. Skipped: {err}.",
+  farm_nothing: "Nothing selected.",
+  farm_hint_edit: "Each account's browser opens in turn. The avatar is picked up if it was bundled next to the cookies.",
+  farm_proxies: "Distribute proxies",
+  farm_proxies_hint: "One proxy per line. Supported: host:port, host:port:user:pass and full URL (http://user:pass@host:port).",
+  farm_proxy_mode: "Mode",
+  farm_proxy_one: "One per account",
+  farm_proxy_rr: "Round-robin",
+  farm_proxy_pool: "All as a pool (rotate on error)",
+  farm_proxies_done: "Spread across {n} accounts.",
+  search_accs: "Search by name",
+  make_banner: "Make a banner",
+  banner_text: "Text", banner_emoji: "Emoji",
+  banner_bg: "Background", banner_fg: "Text colour", banner_shape: "Shape",
+  banner_shape_pill: "Pill", banner_shape_card: "Card", banner_shape_ribbon: "Ribbon",
+  banner_preset: "Preset",
+  banner_render: "Make",
+  banner_created: "Banner created",
+  add_account: "New account", platform: "Platform", method: "Way", web: "Through the browser", api: "Official API",
+  proxy: "Proxy", proxy_hint: "http://user:pass@host:port — needed when the server is where the site is blocked",
+  own_brand: "Mark as promoting own business", sign_in: "Sign in", import_cookies: "Import cookies",
+  check: "Check", paused_acc: "Account paused", signed: "signed in", not_signed: "not signed in",
+  st_ok: "working", st_expired: "sign-in expired", st_new: "not checked", st_error: "error",
+  farm_health: "Accounts", h_ok: "alive", h_expired: "expired", h_cooldown: "cooling", h_paused: "stopped", h_low_reach: "reach", h_new: "new",
+  web_warn: "Uploading through the browser is against the platform's rules: the account can be limited. Try a spare one first.",
+  api_hint: "Needs an app at developers.tiktok.com and its keys in Settings. Until TikTok audits it posts are private; Draft mode puts videos in the TikTok inbox to publish with one tap.",
+  api_mode: "Mode", inbox: "Draft in the inbox", direct: "Publish at once", connect_tiktok: "Connect TikTok",
+  cookies_title: "Import cookies", cookies_hint: "Paste cookies.txt or the JSON of Cookie-Editor exported from a page where you are signed in.",
+  remote_title: "Sign in", type_here: "Text for the field", send: "Type",
+  remote_hint: "Tap right on the picture. When you are in, press Done.",
+  presets: "Montage", files: "Files", history: "History", group: "Telegram group", team: "Team",
+  settings: "Settings", updates: "Updates", new_preset: "New preset",
+  basics: "Basics", format_lbl: "Format", vertical: "Vertical 9:16", keep: "Keep", blur_bg: "Blurred background for horizontal",
+  loudnorm: "Even loudness", trim_start: "Trim the start, s", trim_end: "Trim the end, s",
+  banner: "Banner mid-video", banner_hint: "The picture freezes, a banner appears over it, then the video goes on.",
+  file: "File", when: "When", middle: "Middle", at_second: "At second", random: "Random",
+  from_s: "From second", to_s: "To second", duration: "Duration, s", anim: "Entrance",
+  fade: "Fade", slide: "Slide", pop: "Pop", none: "None", dim: "Dim the background", size: "Size",
+  position: "Position", center: "Center", top_pos: "Top", bottom_pos: "Bottom", sound: "Sound during the pause",
+  silence: "Silence", own_sound: "Own sound", banner_sound: "Banner's sound", logo: "Corner logo", corner: "Corner",
+  opacity: "Opacity", end_banner: "Closing banner", every_part: "In every part",
+  intro: "Title card", intro_text: "Text", bg_color: "Background", text_color: "Text colour",
+  voice: "Read the title aloud", voice_name: "Voice", subtitles: "Subtitles", language: "Language", auto: "Auto",
+  model: "Model", words: "Words per line", uppercase: "Upper case", outline: "Outline",
+  sub_missing: "faster-whisper is not installed on the server: turn it on at install (INSTALL_WHISPER=1).",
+  tts_missing: "edge-tts is not on the server — the title card will be silent.",
+  parts: "Cut into parts", part_len: "Part length, s", min_last: "Shorter tail is merged, s",
+  label: "Label", label_secs: "Show for, s", preview: "Try on a test video", preview_wait: "Rendering an example…",
+  choose_file: "Choose a file", upload: "Upload", no_files: "Upload a picture, a video or a sound.",
+  timezone: "Time zone", keep_days: "Keep files, days", max_attempts: "Publishing tries",
+  interface_lang: "Language", notify_published: "Tell about every post", tiktok_api: "TikTok API",
+  client_key: "Client key", client_secret: "Client secret", redirect: "Redirect URI for TikTok",
+  downloads: "Downloads", dl_cookies: "Download cookies", dl_cookies_hint: "When YouTube asks the server to sign in: paste cookies.txt from youtube.com.",
+  update_ytdlp: "Update yt-dlp", tools: "On the server", group_none: "No group connected",
+  group_steps: "1. Create a group and turn on Topics.\n2. Add the bot as an admin allowed to manage topics.\n3. Send /setup in the group.",
+  group_on: "Connected", disconnect: "Disconnect", owners: "Owners", members: "Members",
+  role: "Role", add_member: "Add by Telegram ID", r_admin: "Admin", r_editor: "Editor", r_viewer: "Viewer",
+  version: "Version", latest: "On GitHub", check_updates: "Check", run_update: "Update",
+  up_to_date: "Latest version", whats_new: "What's new", no_updater: "Updating from the app appears after installing with the script.",
+  saved: "Saved", deleted: "Deleted", sure: "Delete for sure?", loading: "Loading…",
+  no_access: "No access", open_in_tg: "Open the app from Telegram — with the button in the bot.",
+  part: "part", sec: "s", min: "min", h: "h", d: "d", warn_title: "Needs attention",
+  disk: "Free disk space", events_empty: "Nothing has happened yet", all: "All", errors_only: "Errors",
+  approved_toast: "Approved", skipped_toast: "Skipped", added_items: "New videos: {n}", no_new: "No new videos",
+  w_no_token: "BOT_TOKEN is not set — the bot does not work", w_not_https: "The address is not https — Telegram will not open the mini app",
+  w_expired: "Sign-in expired: {arg} — sign in again in Accounts", w_no_group: "No Telegram group — messages come to you privately",
+  w_disk: "Little disk space left: {arg}", i_new: "queued", i_downloading: "downloading", i_processing: "editing",
+  profiles: "Profiles", all_profiles: "All profiles", new_profile: "New profile", profile: "Profile",
+  color: "Colour", default_hashtags: "Default hashtags for new channels", pcount: "{c} ch. · {a} acc.",
+  profiles_hint: "A profile is a separate set of accounts, channels, presets and files — one per project, say.",
+  profile_group_hint: "A group of its own: send /setup in the group and pick this profile. Without it — the common group.",
+  member_profiles: "Profiles open to them", every_profile: "all",
+  stats: "Statistics", comments: "comments", views: "views", views_cap: "Views", likes: "likes", posts_n: "posts", week_views: "Views in 7 days",
+  days7: "7 days", days30: "30 days", top_posts: "Top posts", by_channel: "By channel", by_account: "By account",
+  ab_test: "Banner A/B", avg_views: "on average", best: "better", refresh_stats: "Refresh numbers", no_stats: "Nothing to count yet — numbers come after the first posts.",
+  approve_all: "Approve all", today: "Today", tomorrow: "Tomorrow", acc_per_day: "At most posts a day", acc_per_day_hint: "0 — as the channel's schedule says",
+  variants: "Variants for A/B", variants_hint: "Videos take the banners in turn; Statistics shows which works better.",
+  report_hour: "Daily report, hour", report_hour_hint: "-1 — none", report_now: "Send the report now",
+  jobs: "Background jobs", job_ok: "ok",
+  w_cooldown: "Paused after failures: {arg}", w_low_reach: "Almost no views: {arg} — looks like a shadow ban, take a break",
+  w_shared_ip: "{arg} go out through one address — give every account its own proxy",
+  safety: "Safety", warmup: "Warm up a new account", warmup_hint: "First week 1 post a day, second week 2, then as the schedule says. Run the account by hand for a couple of weeks before connecting it.",
+  warmup_day: "warm-up: day {d} of {t}", cooldown_until: "paused until {t}", low_reach_tag: "low views",
+  pause_low: "Pause when posts get almost no views", reach_min: "\"Almost no\" — fewer views per post than",
+  resume_acc: "Lift the pause", delay: "Wait after the original is out, min", delay_hint: "Let the original get its views first. 0 — no wait.",
+  tags_many: "More than 5 hashtags may look like spam to TikTok", stats_hint: "Numbers come from the posts' public pages every few hours.",
+}};
+let LANG = ((tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code) || "ru").startsWith("ru") ? "ru" : "en";
+const t = (k, vars) => { let s = (T[LANG] && T[LANG][k]) || T.ru[k] || k; if (vars) for (const [a, b] of Object.entries(vars)) s = s.replace("{" + a + "}", b); return s; };
+
+/* ---------------------------------------------------------------- api */
+async function api(path, opts = {}) {
+  const headers = Object.assign({"X-Init-Data": INIT, "X-Profile": String(S.profile || 0)}, opts.headers || {});
+  let body = opts.body;
+  if (body && !(body instanceof FormData) && typeof body !== "string") { body = JSON.stringify(body); headers["Content-Type"] = "application/json"; }
+  const r = await fetch(path, {method: opts.method || (body ? "POST" : "GET"), headers, body});
+  if (opts.raw) { if (!r.ok) throw new Error((await r.text()) || r.status); return r; }
+  let data = null; try { data = await r.json(); } catch (e) {}
+  if (!r.ok) { const msg = data && (data.detail || data.message) || ("HTTP " + r.status); const err = new Error(typeof msg === "string" ? msg : JSON.stringify(msg)); err.status = r.status; throw err; }
+  return data;
+}
+function toast(text, bad = false) {
+  const el = $("#toast"); el.textContent = text; el.className = "toast show" + (bad ? " bad" : "");
+  clearTimeout(toast._t); toast._t = setTimeout(() => el.className = "toast" + (bad ? " bad" : ""), 2600);
+  if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred(bad ? "error" : "success");
+}
+const fail = (e) => toast(e.message || String(e), true);
+function busy(btn, on) { if (!btn) return; if (on) { btn.dataset.html = btn.innerHTML; btn.innerHTML = '<span class="spin"></span>'; btn.disabled = true; } else { btn.innerHTML = btn.dataset.html || btn.innerHTML; btn.disabled = false; } }
+
+/* ---------------------------------------------------------------- time */
+let TZ = "Europe/Moscow";
+function clock(ts) { if (!ts) return "—"; return new Intl.DateTimeFormat("ru-RU", {hour: "2-digit", minute: "2-digit", timeZone: TZ}).format(new Date(ts * 1000)); }
+function day(ts) { if (!ts) return ""; return new Intl.DateTimeFormat(LANG === "ru" ? "ru-RU" : "en-GB", {day: "numeric", month: "short", timeZone: TZ}).format(new Date(ts * 1000)); }
+function when(ts) { const d = new Date(ts * 1000), n = new Date(); const same = day(ts) === day(n / 1000); return same ? clock(ts) : `${day(ts)}, ${clock(ts)}`; }
+function until(ts) {
+  let s = Math.max(0, ts - Date.now() / 1000); if (s < 60) return t("now");
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return `${t("in")} ` + (d ? `${d} ${t("d")} ${h} ${t("h")}` : h ? `${h} ${t("h")} ${m} ${t("min")}` : `${m} ${t("min")}`);
+}
+function ago(ts) { return when(ts); }
+function dayLabel(ts) { if (!ts) return "—"; const d = day(ts), n = Date.now() / 1000; if (d === day(n)) return t("today"); if (d === day(n + 86400)) return t("tomorrow"); return d; }
+const num = (n) => (n || 0) >= 1e6 ? (n / 1e6).toFixed(1).replace(".0", "") + "M" : (n || 0) >= 1e4 ? Math.round(n / 1e3) + "K" : String(n || 0).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+const dur = (s) => { s = Math.round(s || 0); return s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : `${s} ${t("sec")}`; };
+
+/* ---------------------------------------------------------------- state */
+const S = { me: null, tab: "air", channels: [], accounts: [], presets: [], assets: [], qtab: "approval", home: null, entered: false, profile: 0, profiles: [] };
+const can = (role) => ({viewer: 1, editor: 2, admin: 3, owner: 4})[S.me?.role || "viewer"] >= ({viewer: 1, editor: 2, admin: 3, owner: 4})[role];
+const TABS = [["air", "air"], ["channels", "route"], ["queue", "queue"], ["accounts", "user"], ["more", "more"]];
+
+function renderTabs() {
+  const pend = S.home ? S.home.counts.approval : 0;
+  $("#tabs").innerHTML = TABS.map(([k, ic]) =>
+    `<button class="tab" data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ""}>${icon(ic)}<span>${t(k)}</span>${k === "queue" && pend ? `<b class="badge">${pend}</b>` : ""}</button>`).join("");
+}
+function setView(html) {
+  const v = $("#view"); v.innerHTML = html;
+  if (!S.entered) { const w = v.querySelector(".wrap"); if (w) w.classList.add("enter"); S.entered = true; try { sessionStorage.setItem("entered", "1"); } catch (e) {} }
+}
+function go(tab) { S.tab = tab; renderTabs(); scrollTo(0, 0); ({air: viewAir, channels: viewChannels, queue: viewQueue, accounts: viewAccounts, more: viewMore})[tab](); }
+
+/* ---------------------------------------------------------------- shared lists */
+const accLabel = (a) => `${a.platform === "tiktok" ? "TikTok" : "YouTube"} ${a.handle || a.name || "#" + a.id}`;
+const srcLabel = (c) => c.source_kind === "manual" ? t("manual") : `${c.source_kind === "youtube" ? "YouTube" : "TikTok"} ${c.source_title || c.source_ref}`;
+const statusTag = (s) => `<span class="tag ${s === "approval" ? "on" : s === "failed" ? "bad" : ""}">${t("status_" + s)}</span>`;
+function postRow(p) {
+  return `<button class="item" data-post="${p.id}">
+    ${p.thumb ? `<img class="thumb" src="${esc(p.thumb)}" alt="" loading="lazy">` : `<div class="thumb"></div>`}
+    <div class="grow"><div class="ellipsis">${esc(p.title || p.caption.split("\n")[0] || "—")}</div>
+      <div class="sub ellipsis">${esc(p.account)}${p.parts > 1 ? ` · ${p.part}/${p.parts}` : ""}</div></div>
+    <div style="text-align:right">${p.status === "published" && p.views ? `<span class="mono small">${num(p.views)}</span>` : statusTag(p.status)}<div class="tiny muted mono" style="margin-top:4px">${p.status === "published" ? clock(p.published_at) : p.scheduled_at ? clock(p.scheduled_at) : ""}</div></div>
+  </button>`;
+}
+async function loadBase(force) {
+  if (!force && S.channels._ok && S.accounts._ok) return;
+  const [ch, ac, pr] = await Promise.all([api("/api/app/channels"), api("/api/app/accounts"), api("/api/app/presets")]);
+  S.channels = ch; S.accounts = ac; S.presets = pr; S.channels._ok = S.accounts._ok = true;
+}
+
+/* ---------------------------------------------------------------- profiles */
+const curProfile = () => S.profiles.find(p => p.id === S.profile);
+function pchip() {
+  if (S.profiles.length < 2) return "";
+  const p = curProfile();
+  return `<button class="pchip" data-act="profiles">${p ? `<span class="pdot" style="background:${esc(p.color)}"></span><span class="ellipsis">${esc(p.name)}</span>` : `<span class="ellipsis">${t("all_profiles")}</span>`}${icon("chev", "s")}</button>`;
+}
+const pdot = (pid) => { if (S.profile || S.profiles.length < 2) return ""; const p = S.profiles.find(x => x.id === pid); return p ? `<span class="pdot" title="${esc(p.name)}" style="background:${esc(p.color)}"></span>` : ""; };
+async function loadProfiles() { try { S.profiles = await api("/api/app/profiles"); } catch (e) { S.profiles = []; }
+  if (S.profile && !S.profiles.find(p => p.id === S.profile)) S.profile = 0;
+  if (!S.profile && S.profiles.length === 1) S.profile = S.profiles[0].id; }
+function setProfile(id) { S.profile = id; try { localStorage.setItem("profile", String(id)); } catch (e) {} S.home = null; S.channels._ok = false; closeSheet(); go(S.tab); }
+async function profilesSheet() {
+  await loadProfiles();
+  const row = (p) => `<button class="item" data-pick-profile="${p.id}"><span class="pavatar" style="background:${esc(p.color)}">${esc((p.name || "?").slice(0, 1).toUpperCase())}</span>
+    <div class="grow"><div class="ellipsis" style="font-weight:600">${esc(p.name)}</div><div class="sub">${t("pcount", {c: p.channels, a: p.accounts})}${p.expired ? ` · <span class="danger">${t("st_expired")}</span>` : ""}</div></div>
+    ${S.profile === p.id ? icon("check", "accent") : ""}${can("admin") ? `<span class="icon-btn" data-edit-profile="${p.id}" role="button" aria-label="${t("save")}">${icon("gear", "s")}</span>` : ""}</button>`;
+  openSheet(t("profiles"), `<div class="wrap"><p class="small muted">${t("profiles_hint")}</p>
+    <div class="list" style="margin-top:12px">${S.profiles.length > 1 ? `<button class="item" data-pick-profile="0"><span class="pavatar" style="background:var(--panel-2);color:var(--text)">${icon("list", "s")}</span><div class="grow" style="font-weight:600">${t("all_profiles")}</div>${!S.profile ? icon("check", "accent") : ""}</button>` : ""}
+      ${S.profiles.map(row).join("")}
+      ${can("admin") ? `<button class="item" data-edit-profile="0" style="color:var(--accent-text)">${icon("plus")}<span class="grow">${t("new_profile")}</span></button>` : ""}</div></div>`);
+}
+function profileEditSheet(id) {
+  const p = id ? S.profiles.find(x => x.id === id) : {name: "", color: ["#d4ff3a", "#5ad1ff", "#ff9f43", "#ff6b9a", "#b98cff", "#4ce0a3", "#ffd84d"][S.profiles.length % 7], hashtags: ""};
+  const colors = ["#d4ff3a", "#5ad1ff", "#ff9f43", "#ff6b9a", "#b98cff", "#4ce0a3", "#ffd84d", "#f1f1ee"];
+  const sh = openSheet(id ? p.name : t("new_profile"), `<form class="wrap" id="pfform">
+    <div class="list">${inp("name", t("name"), p.name, 'maxlength="80" required placeholder="Tabu VPN"')}
+      <div class="field"><span class="lbl">${t("color")}</span><div class="swatches">${colors.map(c => `<button type="button" class="swatch" data-color="${c}" style="background:${c}" aria-pressed="${c === p.color}"></button>`).join("")}</div><input type="hidden" name="color" value="${esc(p.color)}"></div>
+      ${inp("hashtags", t("default_hashtags"), p.hashtags, 'placeholder="#vpn #лайфхак"')}</div>
+    <p class="cap">${t("profile_group_hint")}</p>
+    <div class="section"><button class="btn primary block" type="submit">${t("save")}</button></div>
+    ${id && can("owner") && S.profiles.length > 1 ? `<div class="section"><div class="list"><button type="button" class="item danger" data-del-profile="${id}">${icon("trash")}<span class="grow">${t("delete")}</span></button></div></div>` : ""}</form>`);
+  const f = $("#pfform", sh);
+  f.addEventListener("click", (e) => { const sw = e.target.closest("[data-color]"); if (!sw) return; f.querySelectorAll("[data-color]").forEach(b => b.setAttribute("aria-pressed", b === sw)); f.color.value = sw.dataset.color; });
+  f.addEventListener("submit", async (e) => { e.preventDefault(); const b = f.querySelector("[type=submit]"); busy(b, true);
+    try { const r = await api(id ? `/api/app/profiles/${id}` : "/api/app/profiles", {method: id ? "PUT" : "POST", body: {name: f.name.value, color: f.color.value, hashtags: f.hashtags.value}});
+      toast(t("saved")); closeSheet(); closeSheet(); await loadProfiles(); if (!id) setProfile(r.id); else { renderTabs(); go(S.tab); } }
+    catch (err) { fail(err); } finally { busy(b, false); } });
+}
+function profileSelect(kind, obj) {
+  if (S.profiles.length < 2 || !can("admin") || !obj.id) return "";
+  return `<div class="section"><div class="list"><label class="field"><span class="lbl">${t("profile")}</span><select data-move="${kind}" data-id="${obj.id}">${S.profiles.map(p => `<option value="${p.id}" ${p.id === obj.profile_id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label></div></div>`;
+}
+
+/* ---------------------------------------------------------------- on air */
+async function viewAir() {
+  if (!S.home) setView(`<div class="wrap"><div class="skeleton" style="height:140px"></div><div class="skeleton"></div><div class="skeleton"></div></div>`);
+  try { S.home = await api("/api/app/home"); TZ = S.home.tz || TZ; } catch (e) { return fail(e); }
+  const h = S.home; renderTabs();
+  const nxt = h.upcoming[0];
+  const warns = h.warnings.length ? `<div class="notes">${h.warnings.map(w => `<div class="note ${w.code === "no_group" ? "" : "bad"}">${icon("alert", "s")}<div>${esc(t("w_" + w.code, {arg: w.arg || ""}))}</div></div>`).join("")}</div>` : "";
+  const rail = h.upcoming.slice(nxt ? 1 : 0).concat([]).map(p => slot(p, "")).join("");
+  const recent = h.recent.map(p => slot(p, "done")).join("");
+  setView(`<div class="wrap">
+    <div class="row"><div class="brand grow">ShortsRelay</div>${pchip()}
+      ${can("editor") ? `<button class="btn sm ${h.paused ? "primary" : ""}" data-act="pause">${icon(h.paused ? "play" : "pause", "s")}${h.paused ? t("resume") : t("pause")}</button>` : ""}</div>
+    ${h.paused ? `<div class="notes"><div class="note">${icon("pause", "s")}<div>${t("paused_all")}</div></div></div>` : ""}
+    ${warns}
+    <div class="next">
+      <div class="small muted">${t("next_post")}</div>
+      ${nxt ? `<div class="row" style="margin-top:10px;align-items:flex-end">
+          <div class="grow"><div class="time">${clock(nxt.scheduled_at)}</div><div class="when" style="margin-top:6px">${until(nxt.scheduled_at)}</div></div>
+          ${nxt.thumb ? `<img class="thumb" style="width:54px" src="${esc(nxt.thumb)}" alt="">` : ""}</div>
+        <div style="margin-top:12px" class="ellipsis">${esc(nxt.title || nxt.caption.split("\n")[0])}</div>
+        <div class="small muted ellipsis">${esc(nxt.account)}</div>`
+        : `<h2 style="margin-top:8px">${t("nothing_next")}</h2>`}
+      ${h.working ? `<div class="working"><span class="pulse"></span><span class="ellipsis">${t("processing")}: ${esc(h.working.title || "…")}</span></div>` : ""}
+      ${h.publishing ? `<div class="working"><span class="pulse"></span><span>${t("publishing")}…</span></div>` : ""}
+    </div>
+    <div class="stats">
+      <button data-q="approval"><b>${h.counts.approval}</b><span>${t("approval")}</span></button>
+      <button data-q="scheduled"><b>${h.counts.scheduled}</b><span>${t("scheduled")}</span></button>
+      <button data-q="published"><b>${h.published_today}</b><span>${t("published")}</span></button>
+      <button data-q="failed"><b class="${h.counts.failed ? "danger" : ""}">${h.counts.failed}</b><span>${t("failed")}</span></button>
+    </div>
+    ${farmHealth(h.health, h.accounts)}
+    <button class="item list" data-act="stats" style="margin-top:10px">${icon("air", "s")}<span class="grow small muted">${t("week_views")}</span><span class="mono">${num(h.views_week)}</span>${icon("chev", "chev")}</button>
+    ${rail ? `<div class="section"><div class="head"><h2>${t("today_rail")}</h2></div><div class="rail">${rail}</div></div>` : ""}
+    ${recent ? `<div class="section"><div class="head"><h2>${t("recent")}</h2></div><div class="rail">${recent}</div></div>` : ""}
+    ${!h.channels ? `<div class="section"><div class="list"><div class="empty"><h2>${t("no_channels")}</h2><p>${t("no_channels_hint")}</p><div style="margin-top:14px"><button class="btn primary" data-act="new-channel">${icon("plus", "s")}${t("new_channel")}</button></div></div></div></div>` : ""}
+  </div>`);
+}
+function accDot(a) {
+  if (a.paused) return "#8a8f98";
+  if (a.cooldown_until && a.cooldown_until > Date.now() / 1000) return "#ffb020";
+  if (a.status === "expired" || a.status === "error") return "#ff4d4d";
+  if (a.low_reach) return "#ffd23a";
+  if (a.status === "ok") return "#38d16a";
+  return "#5aa9ff";
+}
+function farmHealth(hh, total) {
+  if (!total) return "";
+  hh = hh || {};
+  // Each bucket gets a colour; order matters (worst first draws attention).
+  const buckets = [
+    ["expired", hh.expired, "#ff4d4d"],
+    ["cooldown", hh.cooldown, "#ffb020"],
+    ["low_reach", hh.low_reach, "#ffd23a"],
+    ["paused", hh.paused, "#8a8f98"],
+    ["new", hh.new, "#5aa9ff"],
+    ["ok", hh.ok, "#38d16a"],
+  ].filter(b => b[1] > 0);
+  if (!buckets.length) return "";
+  const bar = buckets.map(([, n, c]) => `<span style="flex:${n};background:${c}"></span>`).join("");
+  const chips = buckets.map(([k, n, c]) =>
+    `<span class="hchip"><span class="hdot" style="background:${c}"></span>${n} ${t("h_" + k)}</span>`).join("");
+  return `<button class="farmcard" data-act="go-accounts">
+    <div class="row" style="align-items:center;margin-bottom:8px"><span class="small muted grow">${t("farm_health")}</span><span class="mono small">${total}</span></div>
+    <div class="hbar">${bar}</div>
+    <div class="hchips">${chips}</div></button>`;
+}
+function slot(p, kind) {
+  const ts = kind === "done" ? p.published_at : p.scheduled_at;
+  return `<button class="slot" data-post="${p.id}" style="background:none;border:0;text-align:left;width:100%;color:inherit">
+    <div class="t">${clock(ts)}</div><div class="dot ${kind}"></div>
+    <div><div class="ellipsis">${esc(p.title || p.caption.split("\n")[0])}</div><div class="small muted ellipsis">${esc(p.account)} · ${day(ts)}</div></div></button>`;
+}
+
+/* ---------------------------------------------------------------- channels */
+async function viewChannels() {
+  setView(`<div class="wrap"><div class="skeleton"></div><div class="skeleton"></div></div>`);
+  try { await loadBase(true); } catch (e) { return fail(e); }
+  const rows = S.channels.map(c => {
+    const targets = c.targets.map(id => S.accounts.find(a => a.id === id)).filter(Boolean);
+    return `<button class="item" data-channel="${c.id}">
+      <div class="grow"><div class="row" style="gap:8px">${pdot(c.profile_id)}<span class="ellipsis" style="font-weight:600">${esc(c.name)}</span>
+        ${!c.enabled ? `<span class="tag">${t("pause").toLowerCase()}</span>` : ""}${c.poll_error ? `<span class="tag bad">${t("error").toLowerCase()}</span>` : ""}</div>
+        <div class="route"><span class="ellipsis" style="max-width:45%">${esc(srcLabel(c))}</span>${icon("arrow", "s")}<span class="ellipsis" style="max-width:45%">${targets.length ? esc(targets.map(accLabel).join(", ")) : "—"}</span></div>
+        <div class="tiny faint mono" style="margin-top:3px">${c.approval ? t("approval_mode").toLowerCase() + " · " : ""}${c.queued} / ${c.published}</div></div>
+      ${icon("chev", "chev")}</button>`;
+  }).join("");
+  setView(`<div class="wrap">
+    <div class="row"><h1 class="grow">${t("channels")}</h1>${pchip()}${can("editor") ? `<button class="btn sm primary" data-act="new-channel">${icon("plus", "s")}${t("add")}</button>` : ""}</div>
+    <div class="section" style="margin-top:14px">${rows ? `<div class="list">${rows}</div>` : `<div class="list"><div class="empty"><h2>${t("no_channels")}</h2><p>${t("no_channels_hint")}</p></div></div>`}</div>
+  </div>`);
+}
+
+function sw(name, on, label, hint = "") {
+  return `<label class="item" style="cursor:pointer"><div class="grow"><div>${label}</div>${hint ? `<div class="sub">${hint}</div>` : ""}</div>
+    <span class="switch"><input type="checkbox" name="${name}" ${on ? "checked" : ""}><span></span></span></label>`;
+}
+function inp(name, label, value, attrs = "") { return `<label class="field"><span class="lbl">${label}</span><input name="${name}" value="${esc(value ?? "")}" ${attrs}></label>`; }
+function sel(name, label, value, options) { return `<label class="field"><span class="lbl">${label}</span><select name="${name}">${options.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(value) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`; }
+function seg(name, value, options) { return `<div class="seg" data-seg="${name}">${options.map(([v, l]) => `<button type="button" data-v="${esc(v)}" aria-pressed="${String(v) === String(value)}">${esc(l)}</button>`).join("")}</div><input type="hidden" name="${name}" value="${esc(value)}">`; }
+
+async function channelSheet(id) {
+  await loadBase();
+  const c = id ? S.channels.find(x => x.id === id) : {name: "", source_kind: "youtube", source_ref: "", enabled: true, approval: true, only_shorts: true, max_duration: 0, poll_minutes: 10,
+    caption_template: "{title}\n\n{hashtags}", hashtags: (curProfile() || {}).hashtags || "", strip_tags: "#shorts #short", preset_id: S.presets[0]?.id || null, targets: [], since: 0,
+    schedule: {windows: ["09:00-23:00"], per_day: 3, gap: 90, jitter: 15}, options: {visibility: "public"}};
+  const ro = !can("editor");
+  const sinceDate = c.since ? new Date(c.since * 1000).toISOString().slice(0, 10) : "";
+  const accs = S.accounts.filter(a => !c.profile_id || a.profile_id === c.profile_id || c.targets.includes(a.id)).map(a => `<label class="check"><input type="checkbox" name="target" value="${a.id}" ${c.targets.includes(a.id) ? "checked" : ""}><span class="box">${icon("check", "s")}</span><div class="grow"><div>${esc(accLabel(a))}</div><div class="sub">${t("st_" + a.status)}</div></div></label>`).join("");
+  const html = `
+  <form class="wrap" id="chform" ${ro ? "inert" : ""}>
+    <div class="list">${inp("name", t("name"), c.name, 'maxlength="120" placeholder="Мой канал"')}${sw("enabled", c.enabled, t("enabled"), t("topic_hint"))}</div>
+    <div class="section"><div class="head"><h2>${t("source")}</h2></div>
+      ${seg("source_kind", c.source_kind, [["youtube", "YouTube"], ["tiktok", "TikTok"], ["manual", t("manual")]])}
+      <div class="list" style="margin-top:10px" id="srcfields">
+        <div data-src="yt tt">${inp("source_ref", t("link_or_name"), c.source_ref, 'placeholder="https://www.youtube.com/@name"')}</div>
+        <div data-src="yt">${sw("only_shorts", c.only_shorts, t("only_shorts"))}</div>
+        <div data-src="yt tt">${sel("since_mode", t("since"), c.since && id ? "date" : "now", [["now", t("since_now")], ["date", t("since_date")]])}
+          <label class="field" data-since><span class="lbl">${t("since_date")}</span><input type="date" name="since_date" value="${sinceDate}"></label>
+          ${inp("poll_minutes", t("poll_every"), c.poll_minutes, 'type="number" min="2" max="1440" inputmode="numeric"')}</div>
+        ${inp("max_duration", t("max_dur"), c.max_duration, 'type="number" min="0" inputmode="numeric"').replace("</label>", `<div class="hint">${t("max_dur_hint")}</div></label>`)}
+      </div>
+      ${c.poll_error ? `<div class="notes"><div class="note bad">${icon("alert", "s")}<div>${esc(c.poll_error)}</div></div></div>` : ""}
+    </div>
+    <div class="section"><div class="head"><h2>${t("where")}</h2></div>
+      <div class="list">${accs || `<div class="empty small">${t("no_accounts_yet")}</div>`}</div>
+      <div class="list" style="margin-top:10px">${sw("approval", c.approval, t("approval_mode"), t("approval_hint"))}</div></div>
+    <div class="section"><div class="head"><h2>${t("caption")}</h2></div>
+      <div class="list"><label class="field"><span class="lbl">${t("caption_tpl")}</span><textarea name="caption_template" rows="3">${esc(c.caption_template)}</textarea>
+        <div class="chips">${["{title}", "{description}", "{hashtags}", "{part_label}", "{channel}"].map(v => `<button type="button" class="chip" data-ins="${v}">${v}</button>`).join("")}</div></label>
+        ${inp("hashtags", t("hashtags"), c.hashtags, 'placeholder="#vpn #лайфхак" data-tags').replace("</label>", `<div class="hint danger" data-tags-warn ${(c.hashtags.match(/#?[\wа-яё]+/gi) || []).length > 5 ? "" : "hidden"}>${t("tags_many")}</div></label>`)}${inp("strip_tags", t("strip"), c.strip_tags)}</div></div>
+    <div class="section"><div class="head"><h2>${t("montage")}</h2></div>
+      <div class="list">${sel("preset_id", t("montage"), c.preset_id || "", [["", t("no_montage")], ...S.presets.map(p => [p.id, p.name])])}</div></div>
+    <div class="section"><div class="head"><h2>${t("schedule")}</h2></div>
+      <div class="list windows" id="wins"><div class="field" style="padding-bottom:0"><span class="lbl">${t("windows")}</span></div>
+        ${(c.schedule.windows || []).map(winRow).join("")}
+        <button type="button" class="item" data-act="add-win" style="color:var(--accent-text)">${icon("plus", "s")}${t("add_window")}</button></div>
+      <div class="list" style="margin-top:10px">${inp("per_day", t("per_day"), c.schedule.per_day, 'type="number" min="0" inputmode="numeric"')}
+        ${inp("gap", t("gap"), c.schedule.gap, 'type="number" min="0" inputmode="numeric"')}${inp("jitter", t("jitter"), c.schedule.jitter, 'type="number" min="0" inputmode="numeric"')}
+        ${inp("delay", t("delay"), c.schedule.delay || 0, 'type="number" min="0" inputmode="numeric"').replace("</label>", `<div class="hint">${t("delay_hint")}</div></label>`)}</div></div>
+    <div class="section"><div class="head"><h2>${t("yt_options")}</h2></div>
+      <div class="list">${sel("visibility", t("visibility"), (c.options || {}).visibility || "public", [["public", t("public")], ["unlisted", t("unlisted")], ["private", t("private")]])}
+        ${sw("made_for_kids", (c.options || {}).made_for_kids, t("kids"))}</div></div>
+    ${ro ? "" : `<div class="section btns"><button class="btn primary block" type="submit">${t("save")}</button></div>`}
+    ${profileSelect("channels", c)}
+    ${id && !ro ? `<div class="section"><div class="list">
+      ${c.source_kind !== "manual" ? `<button type="button" class="item" data-act="poll" data-id="${id}">${icon("refresh")}<span class="grow">${t("check_now")}</span></button>` : ""}
+      <button type="button" class="item" data-act="add-url" data-id="${id}">${icon("link")}<span class="grow">${t("add_by_link")}</span></button>
+      <label class="item" style="cursor:pointer">${icon("upload")}<span class="grow">${t("upload_video")}</span><input type="file" accept="video/*" data-upload-ch="${id}" hidden></label>
+      <button type="button" class="item danger" data-act="del-channel" data-id="${id}">${icon("trash")}<span class="grow">${t("delete")}</span></button></div></div>` : ""}
+  </form>`;
+  const sh = openSheet(id ? c.name : t("new_channel"), html);
+  const f = $("#chform", sh);
+  const syncSrc = () => { const k = f.source_kind.value; f.querySelectorAll("[data-src]").forEach(el => el.hidden = !el.dataset.src.split(" ").includes(k === "youtube" ? "yt" : k === "tiktok" ? "tt" : "x")); $("[data-since]", f).hidden = f.since_mode.value !== "date"; };
+  syncSrc(); f.addEventListener("change", syncSrc);
+  f.addEventListener("input", (e) => { if (e.target.matches("[data-tags]")) $("[data-tags-warn]", f).hidden = (e.target.value.match(/#?[\wа-яё]+/gi) || []).length <= 5; }); f.addEventListener("click", e => { if (e.target.closest("[data-seg]")) setTimeout(syncSrc); });
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault(); const btn = f.querySelector("[type=submit]"); busy(btn, true);
+    const wins = [...f.querySelectorAll(".win")].map(w => `${w.querySelector("[data-a]").value}-${w.querySelector("[data-b]").value}`).filter(x => /\d/.test(x));
+    const since = f.since_mode.value === "date" && f.since_date.value ? Math.floor(new Date(f.since_date.value + "T00:00:00").getTime() / 1000) : (id ? (c.since || 0) : 0);
+    const body = {name: f.name.value, source_kind: f.source_kind.value, source_ref: f.source_ref.value, enabled: f.enabled.checked, approval: f.approval.checked,
+      only_shorts: f.only_shorts.checked, max_duration: +f.max_duration.value || 0, poll_minutes: +f.poll_minutes.value || 10, since: f.since_mode.value === "now" && !id ? 0 : since,
+      caption_template: f.caption_template.value, hashtags: f.hashtags.value, strip_tags: f.strip_tags.value, preset_id: f.preset_id.value ? +f.preset_id.value : null,
+      schedule: {windows: wins, per_day: +f.per_day.value || 0, gap: +f.gap.value || 0, jitter: +f.jitter.value || 0, delay: +f.delay.value || 0},
+      options: {visibility: f.visibility.value, made_for_kids: f.made_for_kids.checked},
+      targets: [...f.querySelectorAll("[name=target]:checked")].map(x => +x.value)};
+    try { await api(id ? `/api/app/channels/${id}` : "/api/app/channels", {method: id ? "PUT" : "POST", body}); toast(t("saved")); closeSheet(); S.channels._ok = false; if (S.tab === "channels") viewChannels(); else go("channels"); }
+    catch (err) { fail(err); } finally { busy(btn, false); }
+  });
+}
+const winRow = (w) => { const [a, b] = String(w).split("-"); return `<div class="win"><input type="time" data-a value="${esc(a || "09:00")}"><span class="muted">—</span><input type="time" data-b value="${esc(b === "24:00" ? "23:59" : b || "23:00")}"><span class="grow"></span><button type="button" class="icon-btn" data-act="del-win" aria-label="${t("delete")}">${icon("x", "s")}</button></div>`; };
+
+/* ---------------------------------------------------------------- queue */
+async function viewQueue() {
+  const tabs = [["approval", t("approval")], ["scheduled", t("scheduled")], ["published", t("published")], ["failed", t("failed")]];
+  setView(`<div class="wrap"><div class="row"><h1 class="grow">${t("queue")}</h1>${pchip()}</div><div style="margin-top:14px">${seg("qtab", S.qtab, tabs)}</div><div id="qlist"><div class="skeleton"></div><div class="skeleton"></div></div></div>`);
+  let posts = [], items = [];
+  try {
+    [posts, items] = await Promise.all([api(`/api/app/posts?status=${S.qtab}`), S.qtab === "failed" ? api("/api/app/items?status=failed") : S.qtab === "approval" ? api("/api/app/items?status=new,downloading,processing") : Promise.resolve([])]);
+  } catch (e) { return fail(e); }
+  const itemRows = items.map(i => `<div class="item"><div class="thumb" style="display:grid;place-items:center">${i.status === "failed" ? icon("alert", "s danger") : '<span class="pulse"></span>'}</div>
+      <div class="grow"><div class="ellipsis">${esc(i.title || i.url || "#" + i.id)}</div><div class="sub ${i.status === "failed" ? "danger" : ""}" style="white-space:normal">${esc(i.status === "failed" ? i.error : t("i_" + i.status))}</div></div>
+      ${i.status === "failed" && can("editor") ? `<button class="btn sm" data-item-retry="${i.id}">${t("retry")}</button>` : ""}</div>`).join("");
+  let body = "";
+  if (!posts.length) body = `<div class="section"><div class="list"><div class="empty">${t("queue_empty")}</div></div></div>`;
+  else if (S.qtab === "scheduled" || S.qtab === "published") {
+    const groups = []; for (const p of posts) { const k = dayLabel(S.qtab === "published" ? p.published_at : p.scheduled_at); const g = groups.find(x => x.k === k); if (g) g.rows.push(p); else groups.push({k, rows: [p]}); }
+    body = groups.map(g => `<div class="section"><div class="head"><h2>${esc(g.k)}</h2><span class="tiny muted mono">${g.rows.length}</span></div><div class="list">${g.rows.map(postRow).join("")}</div></div>`).join("");
+  } else body = `<div class="section">${S.qtab === "approval" && posts.length > 1 && can("editor") ? `<div style="margin-bottom:10px"><button class="btn block" data-act="approve-all">${icon("check", "s")}${t("approve_all")} · ${posts.length}</button></div>` : ""}<div class="list">${posts.map(postRow).join("")}</div></div>`;
+  $("#qlist").innerHTML = (itemRows ? `<div class="section"><div class="head"><h2>${S.qtab === "failed" ? t("items_failed") : t("processing_now")}</h2></div><div class="list">${itemRows}</div></div>` : "") + body;
+}
+
+async function postSheet(id) {
+  let p; try { p = await api(`/api/app/posts/${id}`); } catch (e) { return fail(e); }
+  const editable = ["approval", "scheduled", "failed"].includes(p.status) && can("editor");
+  const html = `<div class="wrap">
+    ${p.video ? `<video class="player" src="${esc(p.video)}" controls playsinline preload="metadata" ${p.thumb ? `poster="${esc(p.thumb)}"` : ""}></video>` : ""}
+    <div class="row" style="margin-top:14px">${statusTag(p.status)}<span class="small muted grow ellipsis">${esc(p.account)}${p.parts > 1 ? ` · ${t("part")} ${p.part}/${p.parts}` : ""} · ${dur(p.duration)}</span>
+      <span class="mono small">${p.status === "published" ? when(p.published_at) : p.scheduled_at ? when(p.scheduled_at) : ""}</span></div>
+    ${p.status === "published" ? `<div class="stats" style="grid-template-columns:repeat(3,1fr)"><button><b>${num(p.views)}</b><span>${t("views")}</span></button><button><b>${num(p.likes)}</b><span>${t("likes")}</span></button><button><b>${num(p.comments)}</b><span>${t("comments")}</span></button></div>` : ""}
+    ${p.error ? `<div class="notes"><div class="note ${p.status === "failed" ? "bad" : ""}">${icon("alert", "s")}<div style="word-break:break-word">${esc(p.error)}${p.attempts ? `<div class="tiny muted" style="margin-top:4px">${p.attempts} ${t("attempts")}</div>` : ""}</div></div></div>` : ""}
+    ${p.shot ? `<div class="section"><div class="head"><h2>${t("screenshot")}</h2></div><img src="${esc(p.shot)}" alt="" style="width:100%;border-radius:12px;border:1px solid var(--line)"></div>` : ""}
+    <div class="section"><div class="list"><label class="field"><span class="lbl">${t("caption")}</span><textarea id="pcap" rows="6" ${editable ? "" : "readonly"}>${esc(p.caption)}</textarea></label></div></div>
+    <div class="section btns">
+      ${p.status === "approval" && editable ? `<button class="btn primary" data-pa="approve">${icon("check", "s")}${t("publish")}</button><button class="btn" data-pa="now">${t("publish_now")}</button>` : ""}
+      ${p.status === "scheduled" && editable ? `<button class="btn" data-pa="now">${t("publish_now")}</button>` : ""}
+      ${p.status === "failed" && editable ? `<button class="btn primary" data-pa="retry">${icon("refresh", "s")}${t("retry")}</button>` : ""}
+      ${editable ? `<button class="btn" data-pa="caption">${t("save_caption")}</button><button class="btn danger" data-pa="skip">${t("skip")}</button>` : ""}
+      ${p.url ? `<a class="btn block" href="${esc(p.url)}" target="_blank" rel="noopener">${icon("link", "s")}${t("open_post")}</a>` : ""}
+    </div></div>`;
+  const sh = openSheet(p.title || "#" + p.id, html);
+  sh.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-pa]"); if (!b) return;
+    busy(b, true);
+    try { await api(`/api/app/posts/${id}`, {body: {action: b.dataset.pa, caption: $("#pcap", sh).value}});
+      toast(b.dataset.pa === "skip" ? t("skipped_toast") : b.dataset.pa === "caption" ? t("saved") : t("approved_toast"));
+      if (b.dataset.pa !== "caption") { closeSheet(); S.home = null; if (S.tab === "queue") viewQueue(); else if (S.tab === "air") viewAir(); } }
+    catch (err) { fail(err); } finally { busy(b, false); }
+  });
+}
+
+/* ---------------------------------------------------------------- accounts */
+async function viewAccounts() {
+  setView(`<div class="wrap"><div class="skeleton"></div><div class="skeleton"></div></div>`);
+  try { await loadBase(true); } catch (e) { return fail(e); }
+  const renderList = (query) => {
+    const q = (query || "").trim().toLowerCase();
+    const filtered = q ? S.accounts.filter(a =>
+      (a.handle || "").toLowerCase().includes(q)
+      || (a.name || "").toLowerCase().includes(q)
+      || String(a.id) === q
+      || (a.platform || "").includes(q)) : S.accounts;
+    return filtered.map(a => `<button class="item" data-account="${a.id}">
+      <span class="adot" style="background:${accDot(a)}"></span>
+      <div class="grow"><div class="row" style="gap:8px">${pdot(a.profile_id)}<span style="font-weight:600" class="ellipsis">${esc(a.handle || a.name || "#" + a.id)}</span><span class="tag">${a.platform === "tiktok" ? "TikTok" : "YouTube"}${a.method === "api" ? " API" : ""}</span></div>
+        <div class="sub ${a.status === "expired" || a.status === "error" || a.cooldown_until || a.low_reach ? "danger" : ""}">${t("st_" + a.status)}${a.paused ? " · " + t("paused_acc").toLowerCase() : ""}${a.cooldown_until ? " · " + t("cooldown_until", {t: when(a.cooldown_until)}) : ""}${a.low_reach ? " · " + t("low_reach_tag") : ""}${a.warmup ? " · " + t("warmup_day", {d: a.warmup[0], t: a.warmup[1]}) : ""}${a.proxy ? " · proxy" : ""}</div></div>${icon("chev", "chev")}</button>`).join("");
+  };
+  const searchBar = S.accounts.length > 6
+    ? `<label class="field" style="margin-top:10px"><input id="acc_q" placeholder="${t("search_accs")}" autocapitalize="off" spellcheck="false"></label>` : "";
+  setView(`<div class="wrap">
+    <div class="row"><h1 class="grow">${t("accounts")}</h1>${pchip()}${can("admin") ? `<button class="btn sm" data-act="farm">${t("farm")}</button><button class="btn sm primary" data-act="new-account">${icon("plus", "s")}${t("add")}</button>` : ""}</div>
+    ${searchBar}
+    <div class="section" style="margin-top:14px"><div class="list" id="acc_list">${renderList("")}</div>${S.accounts.length ? "" : `<div class="list"><div class="empty">${t("no_accounts_yet")}</div></div>`}</div>
+    <div class="notes"><div class="note">${icon("alert", "s")}<div>${t("web_warn")}</div></div></div></div>`);
+  const q = $("#acc_q");
+  if (q) q.oninput = () => { $("#acc_list").innerHTML = renderList(q.value) || `<div class="empty">${t("no_accounts_yet")}</div>`; };
+}
+
+function accountSheet(id) {
+  const a = id ? S.accounts.find(x => x.id === id) : {platform: "tiktok", method: "web", name: "", proxy: "", paused: false, options: {warmup: true}, api_mode: "inbox", api_privacy: "PUBLIC_TO_EVERYONE"};
+  const ro = !can("admin");
+  const html = `<form class="wrap" id="acform" ${ro ? "inert" : ""}>
+    ${id ? `<div class="list"><div class="item"><div class="grow"><div style="font-weight:600">${esc(accLabel(a))}</div><div class="sub ${a.status === "expired" ? "danger" : ""}">${t("st_" + a.status)} · ${a.signed ? t("signed") : t("not_signed")}${a.status_note ? " · " + esc(a.status_note) : ""}</div></div></div></div>` : ""}
+    ${id && !ro ? `<div class="section btns">${a.method === "web" ? `<button type="button" class="btn primary" data-act="login" data-id="${id}">${icon("key", "s")}${t("sign_in")}</button><button type="button" class="btn" data-act="cookies" data-id="${id}">${t("import_cookies")}</button>` : `<button type="button" class="btn primary" data-act="tiktok-auth" data-id="${id}">${t("connect_tiktok")}</button>`}
+      <button type="button" class="btn" data-act="check" data-id="${id}">${icon("refresh", "s")}${t("check")}</button>
+      ${a.cooldown_until || a.low_reach || a.paused ? `<button type="button" class="btn" data-act="resume-acc" data-id="${id}">${t("resume_acc")}</button>` : ""}</div>` : ""}
+    <div class="section"><div class="head"><h2>${t("platform")}</h2></div>${seg("platform", a.platform, [["tiktok", "TikTok"], ["youtube", "YouTube"]])}</div>
+    <div class="section" data-tt><div class="head"><h2>${t("method")}</h2></div>${seg("method", a.method, [["web", t("web")], ["api", t("api")]])}
+      <p class="cap" data-api>${t("api_hint")}</p></div>
+    <div class="section"><div class="list">${inp("name", t("name"), a.name, 'maxlength="120"')}
+      <div data-web>${inp("proxy", t("proxy"), a.proxy, 'placeholder="http://user:pass@1.2.3.4:8080" autocapitalize="off" spellcheck="false"').replace("</label>", `<div class="hint">${t("proxy_hint")}</div></label>`)}</div>
+      <div data-api>${sel("api_mode", t("api_mode"), a.api_mode, [["inbox", t("inbox")], ["direct", t("direct")]])}</div>
+      <div data-tt>${sw("own_brand", (a.options || {}).own_brand, t("own_brand"))}</div>
+      ${inp("per_day", t("acc_per_day"), (a.options || {}).per_day || 0, 'type="number" min="0" max="50" inputmode="numeric"').replace("</label>", `<div class="hint">${t("acc_per_day_hint")}</div></label>`)}
+      ${sw("paused", a.paused, t("paused_acc"))}</div></div>
+    <div class="section"><div class="head"><h2>${t("safety")}</h2></div><div class="list">
+      ${sw("warmup", (a.options || {}).warmup, t("warmup"), t("warmup_hint"))}
+      ${sw("pause_on_low_reach", (a.options || {}).pause_on_low_reach, t("pause_low"))}
+      ${inp("reach_min", t("reach_min"), (a.options || {}).reach_min || 50, 'type="number" min="0" inputmode="numeric"')}</div></div>
+    ${ro ? "" : `<div class="section"><button class="btn primary block" type="submit">${t("save")}</button></div>`}
+    ${profileSelect("accounts", a)}
+    ${id && !ro ? `<div class="section"><div class="list"><button type="button" class="item danger" data-act="del-account" data-id="${id}">${icon("trash")}<span class="grow">${t("delete")}</span></button></div></div>` : ""}
+  </form>`;
+  const sh = openSheet(id ? accLabel(a) : t("add_account"), html);
+  const f = $("#acform", sh);
+  const sync = () => { const tt = f.platform.value === "tiktok"; const apiM = tt && f.method.value === "api";
+    f.querySelectorAll("[data-tt]").forEach(el => el.hidden = !tt); f.querySelectorAll("[data-api]").forEach(el => el.hidden = !apiM); f.querySelectorAll("[data-web]").forEach(el => el.hidden = apiM); };
+  sync(); f.addEventListener("click", e => { if (e.target.closest("[data-seg]")) setTimeout(sync); });
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault(); const btn = f.querySelector("[type=submit]"); busy(btn, true);
+    const body = {platform: f.platform.value, method: f.platform.value === "tiktok" ? f.method.value : "web", name: f.name.value, proxy: f.proxy.value, paused: f.paused.checked,
+      options: {own_brand: f.own_brand.checked, per_day: +f.per_day.value || 0, warmup: f.warmup.checked, pause_on_low_reach: f.pause_on_low_reach.checked, reach_min: +f.reach_min.value || 50}, api_mode: f.api_mode.value, api_privacy: "PUBLIC_TO_EVERYONE"};
+    try { const r = await api(id ? `/api/app/accounts/${id}` : "/api/app/accounts", {method: id ? "PUT" : "POST", body}); toast(t("saved")); closeSheet(); S.accounts._ok = false; await viewAccounts(); if (!id) { S.accounts = await api("/api/app/accounts"); accountSheet(r.id); } }
+    catch (err) { fail(err); } finally { busy(btn, false); }
+  });
+}
+
+/* bulk: import + bulk profile edits */
+function farmSheet() {
+  const sh = openSheet(t("farm"), `<div class="wrap">
+    <div class="section"><div class="head"><h2>${t("farm_import")}</h2></div>
+      <p class="small muted">${t("farm_import_hint")}</p>
+      <div class="section btns"><label class="btn primary">${icon("upload", "s")}${t("farm_import")}<input type="file" id="fm_zip" accept=".zip,.txt,.json" hidden></label></div>
+      <div id="fm_report" class="small muted" style="margin-top:8px"></div></div>
+    <div class="section"><div class="head"><h2>${t("farm_edit")}</h2></div>
+      <p class="small muted">${t("farm_hint_edit")}</p>
+      <div class="list" id="fm_list" style="margin-top:8px"></div>
+      <div class="list" style="margin-top:10px">
+        <label class="field"><div class="lab">${t("farm_nickname")}</div><input id="fm_nick" maxlength="30"></label>
+        <label class="field"><div class="lab">${t("farm_bio")}</div><textarea id="fm_bio" rows="2" maxlength="80"></textarea></label>
+        <label class="field"><div class="lab">${t("farm_gap")}</div><input id="fm_gap" value="7-20" style="max-width:120px"></label>
+      </div>
+      <div class="section btns"><button class="btn primary" id="fm_start">${t("farm_start")}</button></div>
+      <div id="fm_prog" class="small muted" style="margin-top:8px"></div></div>
+    <div class="section"><div class="head"><h2>${t("farm_proxies")}</h2></div>
+      <p class="small muted">${t("farm_proxies_hint")}</p>
+      <div class="list" style="margin-top:8px">
+        <label class="field"><div class="lab">${t("farm_proxy_mode")}</div>
+          <select id="fm_pxmode"><option value="one_each">${t("farm_proxy_one")}</option><option value="roundrobin">${t("farm_proxy_rr")}</option><option value="pool">${t("farm_proxy_pool")}</option></select></label>
+        <label class="field"><textarea id="fm_pxtext" rows="6" placeholder="host:port:user:pass" spellcheck="false" style="font:12px var(--mono)"></textarea></label>
+      </div>
+      <div class="section btns"><button class="btn primary" id="fm_pxgo">${t("farm_proxies")}</button></div>
+      <div id="fm_pxout" class="small muted" style="margin-top:8px"></div></div></div>`);
+
+  // Render selectable TikTok accounts.
+  const tt = (S.accounts || []).filter(a => a.platform === "tiktok");
+  $("#fm_list", sh).innerHTML = tt.length ? tt.map(a =>
+    `<label class="item"><input type="checkbox" class="fm_sel" value="${a.id}" style="margin-right:10px">
+      <div class="grow"><div style="font-weight:600">${esc(a.handle || a.name || "#" + a.id)}</div>
+        <div class="sub">${t("st_" + a.status)}${a.paused ? " · " + t("paused_acc").toLowerCase() : ""}</div></div></label>`
+  ).join("") : `<div class="empty">${t("no_accounts_yet")}</div>`;
+
+  // Import file -> POST multipart.
+  $("#fm_zip", sh).onchange = async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    const fd = new FormData(); fd.append("file", file); fd.append("platform", "tiktok");
+    const el = $("#fm_report", sh); el.textContent = "…";
+    try {
+      const r = await fetch("/api/app/accounts/import_bulk",
+        {method: "POST", headers: {"X-Init-Data": localStorage.getItem("initData") || ""}, body: fd});
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.detail || "import failed");
+      el.textContent = t("farm_imported", {ok: j.count, err: j.errors.length});
+      S.accounts = await api("/api/app/accounts");
+      // Rerender the picker so the new rows show up.
+      farmSheet._refresh && farmSheet._refresh();
+    } catch (err) { el.textContent = String(err.message || err); }
+  };
+
+  // Start a bulk-edit task.
+  $("#fm_start", sh).onclick = async (e) => {
+    const ids = [...sh.querySelectorAll(".fm_sel:checked")].map(x => +x.value);
+    if (!ids.length) { toast(t("farm_nothing"), true); return; }
+    const gap = ($("#fm_gap", sh).value || "7-20").split("-").map(x => +x.trim() || 0);
+    busy(e.currentTarget, true);
+    try {
+      const task = await api("/api/app/accounts/bulk_profile", {body: {
+        account_ids: ids, nickname: $("#fm_nick", sh).value,
+        bio: $("#fm_bio", sh).value,
+        gap_min: gap[0] || 7, gap_max: gap[1] || 20}});
+      const prog = $("#fm_prog", sh);
+      const poll = async () => {
+        try {
+          const s = await api(`/api/app/accounts/bulk_profile/${task.id}`);
+          prog.innerHTML = `${t("farm_running", {done: s.done.length, total: s.total})}${s.failed.length ? ` · ✕ ${s.failed.length}` : ""}
+            ${s.finished ? "" : `<button class="btn sm" id="fm_stop">${t("farm_stop")}</button>`}`;
+          const stopBtn = $("#fm_stop", sh);
+          if (stopBtn) stopBtn.onclick = () => api(`/api/app/accounts/bulk_profile/${task.id}`, {method: "DELETE"});
+          if (!s.finished) setTimeout(poll, 4000);
+        } catch (err) { prog.textContent = String(err.message || err); }
+      };
+      poll();
+    } catch (err) { fail(err); } finally { busy(e.currentTarget, false); }
+  };
+
+  // Spread proxies across the chosen accounts.
+  $("#fm_pxgo", sh).onclick = async (e) => {
+    const ids = [...sh.querySelectorAll(".fm_sel:checked")].map(x => +x.value);
+    if (!ids.length) { toast(t("farm_nothing"), true); return; }
+    busy(e.currentTarget, true);
+    try {
+      const r = await api("/api/app/accounts/distribute_proxies", {body: {
+        account_ids: ids, text: $("#fm_pxtext", sh).value, mode: $("#fm_pxmode", sh).value}});
+      $("#fm_pxout", sh).textContent = t("farm_proxies_done", {n: r.updated});
+      S.accounts = await api("/api/app/accounts");
+    } catch (err) { fail(err); } finally { busy(e.currentTarget, false); }
+  };
+}
+
+function cookiesSheet(id) {
+  const sh = openSheet(t("cookies_title"), `<div class="wrap"><p class="small muted">${t("cookies_hint")}</p>
+    <div class="list" style="margin-top:12px"><label class="field"><textarea id="ck" rows="10" placeholder="# Netscape HTTP Cookie File" spellcheck="false" style="font:12px var(--mono)"></textarea></label></div>
+    <div class="section btns"><label class="btn">${icon("upload", "s")}${t("choose_file")}<input type="file" id="ckf" accept=".txt,.json" hidden></label><button class="btn primary" id="cksave">${t("save")}</button></div></div>`);
+  $("#ckf", sh).onchange = async (e) => { const file = e.target.files[0]; if (file) $("#ck", sh).value = await file.text(); };
+  $("#cksave", sh).onclick = async (e) => { busy(e.currentTarget, true);
+    try { await api(`/api/app/accounts/${id}/cookies`, {body: {text: $("#ck", sh).value}}); toast(t("saved")); closeSheet(); closeSheet(); viewAccounts(); } catch (err) { fail(err); } finally { busy(e.currentTarget, false); } };
+}
+
+/* remote browser */
+async function remoteLogin(id, btn) {
+  busy(btn, true); let s;
+  try { s = await api(`/api/app/accounts/${id}/login`, {body: {}}); } catch (e) { busy(btn, false); return fail(e); }
+  busy(btn, false);
+  const box = document.createElement("div"); box.className = "remote";
+  box.innerHTML = `<div class="url mono ellipsis" id="rurl">…</div><div class="screen" id="rscr"><img id="rimg" alt=""></div>
+    <div class="tools"><input id="rtxt" placeholder="${t("type_here")}" autocomplete="off" autocapitalize="off"><button class="btn" data-r="type">${t("send")}</button>
+      <button class="btn" data-r="Enter" aria-label="Enter">${icon("enter", "s")}</button><button class="btn" data-r="Backspace" aria-label="Backspace">${icon("del", "s")}</button>
+      <button class="btn" data-r="up" aria-label="up">${icon("up", "s")}</button><button class="btn" data-r="down" aria-label="down">${icon("down", "s")}</button>
+      <button class="btn" data-r="back" aria-label="back">${icon("back", "s")}</button><button class="btn" data-r="cancel">${t("cancel")}</button><button class="btn primary" data-r="finish">${t("done")}</button></div>`;
+  document.body.appendChild(box);
+  const img = $("#rimg", box); let alive = true, start = null, pending = false;
+  const cmd = (c, body = {}) => api(`/api/app/login/${s.sid}/${c}`, {body});
+  async function loop() {
+    while (alive) {
+      try { const r = await api(`/api/app/login/${s.sid}/frame`, {raw: true}); const blob = await r.blob(); const url = URL.createObjectURL(blob);
+        img.onload = () => URL.revokeObjectURL(url); img.src = url; $("#rurl", box).textContent = r.headers.get("X-Page-Url") || ""; }
+      catch (e) { if (alive) { toast(e.message, true); close(); } return; }
+      await new Promise(r => setTimeout(r, pending ? 150 : 650));
+    }
+  }
+  // Ask the server every few seconds whether the cookies for a signed-in
+  // session have arrived. When yes, the backend has already saved the
+  // storage state on its own — we just close the window.
+  (async () => {
+    while (alive) {
+      await new Promise(r => setTimeout(r, 2500));
+      if (!alive) return;
+      try {
+        const r = await cmd("status");
+        if (r && r.result && r.result.auto_saved) {
+          close(); toast(t("saved"));
+          try { closeSheet(); } catch (_) {}
+          S.accounts = await api("/api/app/accounts"); viewAccounts();
+          return;
+        }
+      } catch (_) { /* keep polling */ }
+    }
+  })();
+  const rel = (e) => { const r = img.getBoundingClientRect(); const p = e.changedTouches ? e.changedTouches[0] : e; return {x: (p.clientX - r.left) / r.width, y: (p.clientY - r.top) / r.height}; };
+  img.addEventListener("pointerdown", (e) => { start = rel(e); });
+  img.addEventListener("pointerup", async (e) => { if (!start) return; const end = rel(e); const d = Math.hypot(end.x - start.x, end.y - start.y); pending = true;
+    try { if (d > 0.02) await cmd("drag", {x1: start.x, y1: start.y, x2: end.x, y2: end.y}); else await cmd("tap", start); } catch (err) { fail(err); } pending = false; start = null; });
+  function close() { alive = false; box.remove(); }
+  box.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-r]"); if (!b) return; const r = b.dataset.r;
+    try {
+      if (r === "type") { const v = $("#rtxt", box).value; if (v) { await cmd("type", {text: v}); $("#rtxt", box).value = ""; } }
+      else if (r === "Enter" || r === "Backspace") await cmd("key", {key: r});
+      else if (r === "up" || r === "down") await cmd("scroll", {dy: r === "up" ? -400 : 400});
+      else if (r === "back") await cmd("back");
+      else if (r === "cancel") { cmd("cancel").catch(() => {}); close(); }
+      else if (r === "finish") { busy(b, true); await cmd("finish"); close(); toast(t("saved")); closeSheet(); await viewAccounts(); api(`/api/app/accounts/${id}/check`, {body: {}}).then(viewAccounts).catch(() => {}); }
+    } catch (err) { busy(b, false); fail(err); }
+  });
+  loop();
+}
+
+/* ---------------------------------------------------------------- more */
+function viewMore() {
+  const row = (act, ic, label, sub = "") => `<button class="item" data-act="${act}">${icon(ic)}<div class="grow"><div>${label}</div>${sub ? `<div class="sub">${sub}</div>` : ""}</div>${icon("chev", "chev")}</button>`;
+  setView(`<div class="wrap"><h1>${t("more")}</h1>
+    <div class="section"><div class="list">${row("profiles", "team", t("profiles"), curProfile() ? esc(curProfile().name) : t("all_profiles"))}</div></div>
+    <div class="section"><div class="list">${row("stats", "air", t("stats"))}${row("presets", "film", t("presets"))}${row("assets", "image", t("files"))}${row("history", "list", t("history"))}</div></div>
+    <div class="section"><div class="list">${row("group", "chat", t("group"))}${row("team", "team", t("team"))}${row("settings", "gear", t("settings"))}${row("updates", "refresh", t("updates"), "v" + esc(S.me?.version || ""))}</div></div></div>`);
+}
+
+async function presetsSheet() {
+  await loadBase(true);
+  const sh = openSheet(t("presets"), `<div class="wrap"><div class="list">${S.presets.map(p => `<button class="item" data-preset="${p.id}"><div class="grow">${esc(p.name)}<div class="sub">${presetSummary(p.settings)}</div></div>${icon("chev", "chev")}</button>`).join("")}
+    ${can("editor") ? `<button class="item" data-act="new-preset" style="color:var(--accent-text)">${icon("plus")}<span class="grow">${t("new_preset")}</span></button>` : ""}</div></div>`);
+}
+function presetSummary(s) {
+  const on = [["banner", t("banner")], ["logo", t("logo")], ["end", t("end_banner")], ["intro", t("intro")], ["subtitles", t("subtitles")], ["parts", t("parts")]].filter(([k]) => s[k] && s[k].enabled).map(([, l]) => l.toLowerCase());
+  return esc((s.format === "vertical" ? "9:16" : t("keep")) + (on.length ? " · " + on.join(", ") : ""));
+}
+
+async function presetSheet(id, draft) {
+  const [defs, assets] = await Promise.all([api("/api/app/presets/defaults"), api("/api/app/assets")]);
+  S.assets = assets;
+  const p = draft || (id ? S.presets.find(x => x.id === id) : {name: "", settings: defs.settings});
+  const s = JSON.parse(JSON.stringify(p.settings)); const av = defs.available;
+  const ro = !can("editor");
+  const pick = (path, kinds) => { const cur = get(s, path); const opts = assets.filter(a => kinds.includes(a.kind));
+    return `<div class="field"><span class="lbl">${t("file")}</span><div class="assets" style="padding:6px 0 0">${opts.map(a => `<button type="button" class="asset" data-pick="${path}" data-id="${a.id}" aria-pressed="${cur === a.id}">${a.kind === "image" ? `<img src="${esc(a.url)}" alt="">` : a.kind === "video" ? `<video src="${esc(a.url)}" muted playsinline preload="metadata"></video>` : `<div style="display:grid;place-items:center;height:100%">${icon("play")}</div>`}<span class="nm">${esc(a.name)}</span></button>`).join("")}
+      <label class="asset add">${icon("plus")}<input type="file" hidden data-asset-up="${path}" accept="${kinds.includes("image") ? "image/*," : ""}${kinds.includes("video") ? "video/*," : ""}${kinds.includes("audio") ? "audio/*" : ""}"></label></div></div>`; };
+  const multi = (path, kinds) => { const cur = get(s, path) || []; const opts = assets.filter(a => kinds.includes(a.kind));
+    return `<div class="field"><span class="lbl">${t("variants")}</span><div class="assets" style="padding:6px 0 0">${opts.map(a => `<button type="button" class="asset" data-multi="${path}" data-id="${a.id}" aria-pressed="${cur.includes(a.id)}">${a.kind === "image" ? `<img src="${esc(a.url)}" alt="">` : `<video src="${esc(a.url)}" muted playsinline preload="metadata"></video>`}<span class="nm">${esc(a.name)}</span></button>`).join("")}</div><div class="hint">${t("variants_hint")}</div></div>`; };
+  const nfield = (path, label, attrs = 'step="0.1" min="0"') => `<label class="field"><span class="lbl">${label}</span><input type="number" inputmode="decimal" data-path="${path}" value="${esc(get(s, path))}" ${attrs}></label>`;
+  const txt = (path, label) => `<label class="field"><span class="lbl">${label}</span><input data-path="${path}" value="${esc(get(s, path))}"></label>`;
+  const tog = (path, label, hint = "") => `<label class="item" style="cursor:pointer"><div class="grow"><div>${label}</div>${hint ? `<div class="sub">${hint}</div>` : ""}</div><span class="switch"><input type="checkbox" data-path="${path}" ${get(s, path) ? "checked" : ""}><span></span></span></label>`;
+  const rng = (path, label, min, max, step) => `<label class="field"><span class="lbl">${label} <span class="mono" data-out="${path}">${get(s, path)}</span></span><input type="range" data-path="${path}" min="${min}" max="${max}" step="${step}" value="${esc(get(s, path))}"></label>`;
+  const choice = (path, label, options) => `<div class="field"><span class="lbl">${label}</span><div class="seg" data-pseg="${path}">${options.map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${String(get(s, path)) === String(v)}">${l}</button>`).join("")}</div></div>`;
+  const color = (path, label) => `<label class="field"><span class="lbl">${label}</span><span class="color-in"><input type="color" data-path="${path}" value="${esc(get(s, path))}"><span class="mono small" data-out="${path}">${esc(get(s, path))}</span></span></label>`;
+  const block = (key, title, inner, hint = "") => `<div class="section"><div class="list">${tog(key + ".enabled", `<b>${title}</b>`, hint)}<div data-body="${key}" ${get(s, key + ".enabled") ? "" : "hidden"}>${inner}</div></div></div>`;
+  const html = `<div class="wrap" id="pform" ${ro ? "inert" : ""}>
+    <div class="list"><label class="field"><span class="lbl">${t("name")}</span><input id="pname" value="${esc(p.name)}" maxlength="120" placeholder="Основной"></label></div>
+    <div class="section"><div class="head"><h2>${t("basics")}</h2></div><div class="list">
+      ${choice("format", t("format_lbl"), [["vertical", t("vertical")], ["keep", t("keep")]])}
+      ${tog("blur_background", t("blur_bg"))}${tog("loudnorm", t("loudnorm"))}${nfield("trim_start", t("trim_start"))}${nfield("trim_end", t("trim_end"))}</div></div>
+    ${block("banner", t("banner"), pick("banner.asset_id", ["image", "video"]) + multi("banner.variants", ["image", "video"]) +
+      choice("banner.at", t("when"), [["middle", t("middle")], ["second", t("at_second")], ["random", t("random")]]) +
+      `<div data-when="second">${nfield("banner.second", t("at_second"))}</div><div data-when="random">${nfield("banner.from", t("from_s"))}${nfield("banner.to", t("to_s"))}</div>` +
+      nfield("banner.duration", t("duration"), 'step="0.5" min="0.5" max="15"') +
+      choice("banner.anim", t("anim"), [["fade", t("fade")], ["slide", t("slide")], ["pop", t("pop")], ["none", t("none")]]) +
+      rng("banner.dim", t("dim"), 0, 0.85, 0.05) + rng("banner.scale", t("size"), 0.3, 1, 0.05) +
+      choice("banner.position", t("position"), [["top", t("top_pos")], ["center", t("center")], ["bottom", t("bottom_pos")]]) +
+      choice("banner.audio", t("sound"), [["silence", t("silence")], ["asset", t("own_sound")], ["banner", t("banner_sound")]]) +
+      `<div data-audio="asset">${pick("banner.sound_asset_id", ["audio"])}</div>`, t("banner_hint"))}
+    ${block("logo", t("logo"), pick("logo.asset_id", ["image"]) + choice("logo.corner", t("corner"), [["tl", "↖"], ["tr", "↗"], ["bl", "↙"], ["br", "↘"]]) +
+      rng("logo.scale", t("size"), 0.06, 0.4, 0.01) + rng("logo.opacity", t("opacity"), 0.1, 1, 0.05))}
+    ${block("end", t("end_banner"), pick("end.asset_id", ["image", "video"]) + nfield("end.duration", t("duration"), 'step="0.5" min="0.5" max="15"') +
+      choice("end.anim", t("anim"), [["fade", t("fade")], ["slide", t("slide")], ["pop", t("pop")], ["none", t("none")]]) + rng("end.dim", t("dim"), 0, 0.85, 0.05) + tog("end.every_part", t("every_part")))}
+    ${block("intro", t("intro"), txt("intro.text", t("intro_text")) + color("intro.bg", t("bg_color")) + color("intro.color", t("text_color")) +
+      nfield("intro.duration", t("duration"), 'step="0.5" min="0.5" max="10"') + tog("intro.voice", t("voice"), av.tts ? "" : t("tts_missing")) +
+      `<label class="field"><span class="lbl">${t("voice_name")}</span><select data-path="intro.voice_name">${["ru-RU-DmitryNeural", "ru-RU-SvetlanaNeural", "en-US-GuyNeural", "en-US-JennyNeural", "uk-UA-OstapNeural"].map(v => `<option ${get(s, "intro.voice_name") === v ? "selected" : ""}>${v}</option>`).join("")}</select></label>` +
+      tog("intro.every_part", t("every_part")))}
+    ${block("subtitles", t("subtitles"), (av.whisper ? "" : `<div class="field"><div class="note bad">${icon("alert", "s")}<div>${t("sub_missing")}</div></div></div>`) +
+      `<label class="field"><span class="lbl">${t("language")}</span><select data-path="subtitles.lang">${[["auto", t("auto")], ["ru", "Русский"], ["en", "English"], ["uk", "Українська"]].map(([v, l]) => `<option value="${v}" ${get(s, "subtitles.lang") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>` +
+      choice("subtitles.model", t("model"), [["tiny", "tiny"], ["base", "base"], ["small", "small"], ["medium", "medium"]]) +
+      nfield("subtitles.size", t("size"), 'step="2" min="30" max="140"') + nfield("subtitles.words", t("words"), 'step="1" min="1" max="8"') +
+      choice("subtitles.position", t("position"), [["lower", t("bottom_pos")], ["middle", t("center")]]) + color("subtitles.color", t("text_color")) + color("subtitles.outline", t("outline")) +
+      tog("subtitles.uppercase", t("uppercase")))}
+    ${block("parts", t("parts"), nfield("parts.length", t("part_len"), 'step="5" min="10" max="600"') + nfield("parts.min_last", t("min_last"), 'step="1" min="0" max="120"') +
+      txt("parts.label", t("label")) + nfield("parts.label_seconds", t("label_secs"), 'step="0.5" min="0.5" max="10"') +
+      choice("parts.label_position", t("position"), [["top", t("top_pos")], ["bottom", t("bottom_pos")]]))}
+    ${ro ? "" : `<div class="section"><button class="btn block" id="pprev">${icon("play", "s")}${t("preview")}</button><div id="pvbox"></div></div>
+    <div class="section btns"><button class="btn primary block" id="psave">${t("save")}</button></div>
+    ${id ? `<div class="section"><div class="list"><button type="button" class="item danger" data-act="del-preset" data-id="${id}">${icon("trash")}<span class="grow">${t("delete")}</span></button></div></div>` : ""}`}
+  </div>`;
+  const sh = openSheet(id ? p.name : t("new_preset"), html);
+  const root = $("#pform", sh);
+  const syncVis = () => { root.querySelectorAll("[data-when]").forEach(el => el.hidden = el.dataset.when !== s.banner.at);
+    root.querySelectorAll("[data-audio]").forEach(el => el.hidden = el.dataset.audio !== s.banner.audio); };
+  syncVis();
+  root.addEventListener("input", (e) => {
+    const el = e.target; const path = el.dataset.path; if (!path) return;
+    const v = el.type === "checkbox" ? el.checked : el.type === "number" || el.type === "range" ? parseFloat(el.value) || 0 : el.value;
+    set(s, path, v); const out = root.querySelector(`[data-out="${path}"]`); if (out) out.textContent = v;
+    if (path.endsWith(".enabled")) { const body = root.querySelector(`[data-body="${path.split(".")[0]}"]`); if (body) body.hidden = !v; }
+  });
+  root.addEventListener("click", (e) => {
+    const sg = e.target.closest("[data-pseg] button"); if (sg) { const wrap = sg.parentElement; wrap.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b === sg)); set(s, wrap.dataset.pseg, sg.dataset.v); syncVis(); return; }
+    const mu = e.target.closest("[data-multi]"); if (mu) { const path = mu.dataset.multi; const idv = +mu.dataset.id; let cur = (get(s, path) || []).slice();
+      cur = cur.includes(idv) ? cur.filter(x => x !== idv) : cur.concat(idv); set(s, path, cur); mu.setAttribute("aria-pressed", cur.includes(idv)); return; }
+    const pk = e.target.closest("[data-pick]"); if (pk) { const path = pk.dataset.pick; const idv = +pk.dataset.id; const on = get(s, path) !== idv; set(s, path, on ? idv : null);
+      root.querySelectorAll(`[data-pick="${path}"]`).forEach(b => b.setAttribute("aria-pressed", on && +b.dataset.id === idv)); }
+  });
+  root.addEventListener("change", async (e) => {
+    const up = e.target.closest("[data-asset-up]"); if (!up || !up.files[0]) return;
+    const fd = new FormData(); fd.append("file", up.files[0]); toast(t("loading"));
+    try { const a = await api("/api/app/assets", {body: fd}); set(s, up.dataset.assetUp, a.id); closeSheet(); presetSheet(id, {id, name: $("#pname", sh)?.value || p.name, settings: s}); }
+    catch (err) { fail(err); }
+  });
+  if (ro) return;
+  $("#pprev", sh).onclick = async (e) => { const b = e.currentTarget; busy(b, true); $("#pvbox", sh).innerHTML = `<p class="cap">${t("preview_wait")}</p>`;
+    try { const r = await api("/api/app/presets/preview", {body: {settings: s}}); $("#pvbox", sh).innerHTML = `<video class="player" style="margin-top:10px" src="${esc(r.url)}" controls autoplay playsinline></video>`; }
+    catch (err) { $("#pvbox", sh).innerHTML = ""; fail(err); } finally { busy(b, false); } };
+  $("#psave", sh).onclick = async (e) => { const b = e.currentTarget; busy(b, true);
+    try { await api(id ? `/api/app/presets/${id}` : "/api/app/presets", {method: id ? "PUT" : "POST", body: {name: $("#pname", sh).value, settings: s}}); toast(t("saved")); closeSheet(); closeSheet(); presetsSheet(); }
+    catch (err) { fail(err); } finally { busy(b, false); } };
+}
+const get = (o, path) => path.split(".").reduce((a, k) => a == null ? a : a[k], o);
+const set = (o, path, v) => { const ks = path.split("."); let a = o; ks.slice(0, -1).forEach(k => { a[k] = a[k] || {}; a = a[k]; }); a[ks[ks.length - 1]] = v; };
+
+async function assetsSheet() {
+  let list; try { list = await api("/api/app/assets"); } catch (e) { return fail(e); }
+  const sh = openSheet(t("files"), `<div class="wrap">
+      ${can("editor") ? `<div class="section btns"><button class="btn primary" data-act="make-banner">${icon("plus", "s")}${t("make_banner")}</button></div>` : ""}
+      <div class="list"><div class="assets">${list.map(a => `<div class="asset" style="cursor:default">${a.kind === "image" ? `<img src="${esc(a.url)}" alt="">` : a.kind === "video" ? `<video src="${esc(a.url)}" muted playsinline preload="metadata"></video>` : `<div style="display:grid;place-items:center;height:100%">${icon(a.kind === "audio" ? "play" : "film")}</div>`}
+      <span class="nm">${esc(a.name)}</span>${can("editor") ? `<button class="icon-btn" data-del-asset="${a.id}" style="position:absolute;top:2px;right:2px;width:32px;height:32px;background:rgba(0,0,0,.55);color:#fff" aria-label="${t("delete")}">${icon("x", "s")}</button>` : ""}</div>`).join("")}
+      ${can("editor") ? `<label class="asset add">${icon("plus")}<input type="file" hidden id="aup" accept="image/*,video/*,audio/*,.ttf,.otf"></label>` : ""}</div>
+      ${list.length ? "" : `<div class="empty small">${t("no_files")}</div>`}</div></div>`);
+  sh.addEventListener("click", async (e) => { const d = e.target.closest("[data-del-asset]"); if (!d) return; if (!confirm(t("sure"))) return;
+    try { await api(`/api/app/assets/${d.dataset.delAsset}`, {method: "DELETE"}); closeSheet(); assetsSheet(); } catch (err) { fail(err); } });
+  const up = $("#aup", sh); if (up) up.onchange = async () => { const fd = new FormData(); fd.append("file", up.files[0]); toast(t("loading"));
+    try { await api("/api/app/assets", {body: fd}); toast(t("saved")); closeSheet(); assetsSheet(); } catch (err) { fail(err); } };
+}
+
+async function bannerSheet() {
+  let data = {presets: {}, shapes: ["pill", "card", "ribbon"]};
+  try { data = await api("/api/app/assets/banner/presets"); } catch (e) {}
+  const presetRows = Object.entries(data.presets).map(([k, v]) =>
+    `<button type="button" class="asset" data-bp="${k}" style="background:${v.bg};color:${v.fg};font-weight:700;display:grid;place-items:center;height:68px;border-radius:14px;padding:0 10px">${esc(k)}</button>`
+  ).join("");
+  const sh = openSheet(t("make_banner"), `<form class="wrap" id="bform">
+    <div class="section"><div class="head"><h2>${t("banner_preset")}</h2></div>
+      <div class="assets" style="grid-template-columns:repeat(2,1fr)">${presetRows}</div></div>
+    <div class="section"><div class="list">
+      <label class="field"><div class="lab">${t("banner_text")}</div><input name="text" maxlength="400" required></label>
+      <label class="field"><div class="lab">${t("banner_emoji")}</div><input name="emoji" maxlength="8" placeholder="🔥"></label>
+      <label class="field"><div class="lab">${t("banner_shape")}</div>
+        <select name="shape">${data.shapes.map(s => `<option value="${s}">${t("banner_shape_" + s)}</option>`).join("")}</select></label>
+      <label class="field"><div class="lab">${t("banner_bg")}</div><input type="color" name="bg" value="#D4FF3A"></label>
+      <label class="field"><div class="lab">${t("banner_fg")}</div><input type="color" name="fg" value="#0B0B0F"></label>
+    </div></div>
+    <div class="section"><button class="btn primary block" type="submit">${t("banner_render")}</button></div>
+  </form>`);
+  const f = $("#bform", sh);
+  sh.addEventListener("click", (e) => { const p = e.target.closest("[data-bp]"); if (!p) return;
+    const cfg = data.presets[p.dataset.bp]; if (!cfg) return;
+    f.bg.value = cfg.bg.slice(0, 7); f.fg.value = cfg.fg.slice(0, 7); f.shape.value = cfg.shape; });
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault(); const btn = f.querySelector("[type=submit]"); busy(btn, true);
+    try {
+      await api("/api/app/assets/banner", {body: {
+        text: f.text.value, emoji: f.emoji.value, shape: f.shape.value,
+        bg: f.bg.value, fg: f.fg.value, name: f.text.value}});
+      toast(t("banner_created")); closeSheet(); assetsSheet();
+    } catch (err) { fail(err); } finally { busy(btn, false); }
+  });
+}
+
+async function historySheet(level = "") {
+  let list; try { list = await api(`/api/app/events?level=${level}`); } catch (e) { return fail(e); }
+  const sh = openSheet(t("history"), `<div class="wrap">${seg("lvl", level, [["", t("all")], ["error,warn", t("errors_only")]])}
+    <div class="section"><div class="list">${list.length ? list.map(ev => `<div class="item" style="align-items:flex-start"><span class="mono tiny muted" style="width:76px;flex:none;padding-top:2px">${day(ev.at)} ${clock(ev.at)}</span>
+      <div class="grow small ${ev.level === "error" ? "danger" : ""}" style="word-break:break-word">${esc(ev.text)}</div></div>`).join("") : `<div class="empty">${t("events_empty")}</div>`}</div></div></div>`);
+  sh.querySelector("[data-seg]").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { closeSheet(); historySheet(b.dataset.v); } });
+}
+
+async function settingsSheet() {
+  let st; try { st = await api("/api/app/settings"); } catch (e) { return fail(e); }
+  const v = st.values; const ro = !can("admin");
+  const tool = (k, ok, label) => `<div class="item"><span class="grow">${label}</span><span class="tag ${ok ? "" : "bad"}">${ok === true ? "ok" : ok || "—"}</span></div>`;
+  const sh = openSheet(t("settings"), `<form class="wrap" id="stform" ${ro ? "inert" : ""}>
+    <div class="list">${inp("timezone", t("timezone"), v.timezone, `placeholder="${esc(st.tz_env)}"`)}
+      ${sel("lang", t("interface_lang"), v.lang || "", [["", "—"], ["ru", "Русский"], ["en", "English"]])}
+      ${inp("keep_days", t("keep_days"), v.keep_days, 'type="number" min="1" inputmode="numeric"')}${inp("max_attempts", t("max_attempts"), v.max_attempts, 'type="number" min="1" max="10" inputmode="numeric"')}
+      ${sw("notify_published", v.notify_published === "1", t("notify_published"))}
+      ${inp("report_hour", t("report_hour"), v.report_hour, 'type="number" min="-1" max="23" inputmode="numeric"').replace("</label>", `<div class="hint">${t("report_hour_hint")}</div></label>`)}</div>
+    <div class="section"><div class="head"><h2>${t("tiktok_api")}</h2></div><div class="list">${inp("tiktok_client_key", t("client_key"), v.tiktok_client_key, 'autocapitalize="off" spellcheck="false"')}
+      ${inp("tiktok_client_secret", t("client_secret"), "", `type="password" placeholder="${st.tiktok_secret_set ? "••••••••" : ""}" autocomplete="off"`)}
+      <div class="field"><span class="lbl">${t("redirect")}</span><div class="mono small" style="word-break:break-all">${esc(st.redirect_uri)}</div></div></div></div>
+    ${ro ? "" : `<div class="section"><button class="btn primary block" type="submit">${t("save")}</button></div>`}
+    <div class="section"><div class="head"><h2>${t("downloads")}</h2></div><div class="list">
+      <div class="item"><div class="grow"><div>${t("dl_cookies")}</div><div class="sub">${t("dl_cookies_hint")}</div></div><span class="tag ${st.download_cookies ? "on" : ""}">${st.download_cookies ? "on" : "off"}</span></div>
+      ${ro ? "" : `<button type="button" class="item" data-act="dl-cookies">${icon("upload")}<span class="grow">${t("import_cookies")}</span></button><button type="button" class="item" data-act="ytdlp">${icon("refresh")}<span class="grow">${t("update_ytdlp")}</span><span class="mono tiny muted">${esc(st.tools.ytdlp)}</span></button>`}</div></div>
+    <div class="section"><div class="head"><h2>${t("tools")}</h2></div><div class="list">${tool("ffmpeg", st.tools.ffmpeg, "ffmpeg")}${tool("ytdlp", st.tools.ytdlp || false, "yt-dlp")}
+      ${tool("pw", st.tools.playwright, "Playwright")}${tool("w", st.tools.whisper || "off", "faster-whisper")}${tool("tts", st.tools.tts || "off", "edge-tts")}
+      <div class="item"><span class="grow">${t("disk")}</span><span class="mono small">${(st.disk_free_mb / 1024).toFixed(1)} GB</span></div>
+      <div class="item"><span class="grow">URL</span><span class="mono tiny muted ellipsis" style="max-width:60%">${esc(st.public_url)}</span></div></div></div>
+    ${Object.keys(st.jobs || {}).length ? `<div class="section"><div class="head"><h2>${t("jobs")}</h2></div><div class="list">${Object.entries(st.jobs).map(([k, j]) => `<div class="item"><span class="grow mono small">${esc(k.replace("job_", ""))}</span><span class="tiny ${j.error ? "danger" : "muted"} mono ellipsis" style="max-width:55%">${j.error ? esc(j.error) : clock(j.at) + " · " + j.ms + " ms"}</span></div>`).join("")}</div></div>` : ""}
+    ${ro ? "" : `<div class="section"><button type="button" class="btn block" data-act="report-now">${t("report_now")}</button></div>`}</form>`);
+  $("#stform", sh).addEventListener("submit", async (e) => { e.preventDefault(); const f = e.target; const b = f.querySelector("[type=submit]"); busy(b, true);
+    try { await api("/api/app/settings", {method: "PUT", body: {values: {timezone: f.timezone.value, lang: f.lang.value, keep_days: f.keep_days.value, max_attempts: f.max_attempts.value,
+      notify_published: f.notify_published.checked ? "1" : "0", report_hour: f.report_hour.value, tiktok_client_key: f.tiktok_client_key.value, tiktok_client_secret: f.tiktok_client_secret.value}}});
+      toast(t("saved")); if (f.lang.value) { LANG = f.lang.value; } closeSheet(); go(S.tab); } catch (err) { fail(err); } finally { busy(b, false); } });
+}
+
+async function groupSheet() {
+  let st; try { st = await api("/api/app/settings"); } catch (e) { return fail(e); }
+  const g = st.group;
+  const sh = openSheet(t("group"), `<div class="wrap">${g.id ? `<div class="list"><div class="item"><div class="grow"><div style="font-weight:600">${esc(g.title || g.id)}</div><div class="sub">${t("group_on")}</div></div><span class="tag on">on</span></div></div>
+    ${can("owner") ? `<div class="section"><button class="btn danger block" data-act="group-off">${t("disconnect")}</button></div>` : ""}`
+    : `<div class="list"><div class="empty" style="text-align:left"><h2>${t("group_none")}</h2><p class="small" style="white-space:pre-line;margin-top:8px">${t("group_steps")}</p></div></div>`}
+    <p class="cap">${t("topic_hint")}</p></div>`);
+}
+
+async function teamSheet() {
+  let list; try { list = await api("/api/app/team"); } catch (e) { return fail(e); }
+  const roles = [["admin", t("r_admin")], ["editor", t("r_editor")], ["viewer", t("r_viewer")]];
+  const sh = openSheet(t("team"), `<div class="wrap">
+    <div class="section" style="margin-top:0"><div class="head"><h2>${t("members")}</h2></div><div class="list">${list.length ? list.map(m => `<div class="item"><div class="grow"><div>${esc(m.name || m.tg_id)}</div><div class="sub mono">${m.tg_id} · ${roles.find(r => r[0] === m.role)?.[1] || m.role} · ${m.profiles && m.profiles.length ? esc(m.profiles.map(i => (S.profiles.find(p => p.id === i) || {}).name || i).join(", ")) : t("every_profile")}</div></div>
+      ${can("owner") ? `<button class="icon-btn" data-del-member="${m.tg_id}" aria-label="${t("delete")}">${icon("trash", "s")}</button>` : ""}</div>`).join("") : `<div class="empty small">—</div>`}</div></div>
+    ${can("owner") ? `<form class="section" id="tmform"><div class="head"><h2>${t("add_member")}</h2></div><div class="list">${inp("tg_id", "Telegram ID", "", 'inputmode="numeric" required')}${inp("name", t("name"), "")}${sel("role", t("role"), "editor", roles)}</div>
+      ${S.profiles.length > 1 ? `<div class="cap">${t("member_profiles")}</div><div class="list" style="margin-top:6px">${S.profiles.map(p => `<label class="check"><input type="checkbox" name="mprof" value="${p.id}"><span class="box">${icon("check", "s")}</span><span class="pdot" style="background:${esc(p.color)}"></span><span class="grow">${esc(p.name)}</span></label>`).join("")}</div>` : ""}
+      <div style="margin-top:10px"><button class="btn primary block">${t("add")}</button></div></form>` : ""}</div>`);
+  const f = $("#tmform", sh); if (f) f.onsubmit = async (e) => { e.preventDefault(); try { await api("/api/app/team", {body: {tg_id: +f.tg_id.value, name: f.name.value, role: f.role.value, profiles: [...f.querySelectorAll("[name=mprof]:checked")].map(x => +x.value)}}); toast(t("saved")); closeSheet(); teamSheet(); } catch (err) { fail(err); } };
+  sh.addEventListener("click", async (e) => { const d = e.target.closest("[data-del-member]"); if (!d || !confirm(t("sure"))) return; try { await api(`/api/app/team/${d.dataset.delMember}`, {method: "DELETE"}); closeSheet(); teamSheet(); } catch (err) { fail(err); } });
+}
+
+async function updatesSheet() {
+  let u; try { u = await api("/api/app/updates"); } catch (e) { return fail(e); }
+  const st = u.status;
+  const sh = openSheet(t("updates"), `<div class="wrap"><div class="list">
+      <div class="item"><span class="grow">${t("version")}</span><span class="mono">${esc(u.current)}</span></div>
+      <div class="item"><span class="grow">${t("latest")}</span><span class="mono ${u.available ? "accent" : ""}">${esc(u.latest || "—")}</span></div>
+      ${st ? `<div class="item"><span class="grow">${esc(st.state)}</span><span class="mono tiny muted">${esc((st.from || "") + " → " + (st.to || ""))}</span></div>` : ""}</div>
+    ${u.error ? `<div class="notes"><div class="note bad">${icon("alert", "s")}<div>${esc(u.error)}</div></div></div>` : ""}
+    ${u.available && u.notes.length ? `<div class="section"><div class="head"><h2>${t("whats_new")}</h2></div><div class="list">${u.notes.map(n => `<div class="item small">${esc(n)}</div>`).join("")}</div></div>` : ""}
+    <div class="section btns">${can("admin") ? `<button class="btn" data-act="upd-check">${icon("refresh", "s")}${t("check_updates")}</button>` : ""}
+      ${u.available && can("owner") ? `<button class="btn primary" data-act="upd-run" ${u.updater ? "" : "disabled"}>${t("run_update")}</button>` : u.available ? "" : `<span class="small muted" style="align-self:center">${t("up_to_date")}</span>`}</div>
+    ${u.available && !u.updater ? `<p class="cap">${t("no_updater")}</p>` : ""}<p class="cap mono">github.com/${esc(u.repo)}</p></div>`);
+}
+
+async function statsSheet(days = 7) {
+  let st; try { st = await api(`/api/app/stats?days=${days}`); } catch (e) { return fail(e); }
+  const max = Math.max(1, ...st.by_day.map(d => d.views));
+  const shown = st.by_day.slice(-Math.min(st.by_day.length, days > 14 ? 30 : 8));
+  const lbl = (d) => d.day.slice(8) + (days > 14 ? "" : "." + d.day.slice(5, 7));
+  const rows = (list) => list.map(x => `<div class="item"><div class="grow ellipsis">${esc(x.name)}<div class="sub">${x.posts} ${t("posts_n")}</div></div><span class="mono">${num(x.views)}</span></div>`).join("");
+  const bestAvg = st.banners.length ? st.banners[0].avg_views : 0;
+  const sh = openSheet(t("stats"), `<div class="wrap">${seg("sdays", days, [[7, t("days7")], [30, t("days30")]])}
+    <div class="stats" style="grid-template-columns:repeat(3,1fr)"><button><b>${num(st.total.views)}</b><span>${t("views")}</span></button><button><b>${num(st.total.likes)}</b><span>${t("likes")}</span></button><button><b>${st.total.posts}</b><span>${t("posts_n")}</span></button></div>
+    ${st.total.posts ? `<div class="section"><div class="head"><h2>${t("views_cap")}</h2></div><div class="list"><div class="bars">${shown.map(d => `<div class="b ${d.views ? "" : "zero"}" title="${d.views}"><span class="tiny mono muted">${d.views ? num(d.views) : ""}</span><i style="height:${Math.round(d.views / max * 100)}%"></i></div>`).join("")}</div>
+      <div class="bars-x">${shown.map(d => `<span>${lbl(d)}</span>`).join("")}</div></div></div>
+    ${st.top.length ? `<div class="section"><div class="head"><h2>${t("top_posts")}</h2></div><div class="list">${st.top.map(p => `<button class="item" data-post="${p.id}"><div class="grow ellipsis">${esc(p.title)}</div><span class="mono">${num(p.views)}</span></button>`).join("")}</div></div>` : ""}
+    ${st.banners.length ? `<div class="section"><div class="head"><h2>${t("ab_test")}</h2></div><div class="list">${st.banners.map(b => `<div class="item"><div class="grow ellipsis">${esc(b.name)}<div class="sub">${b.posts} ${t("posts_n")}</div></div>${b.avg_views === bestAvg && st.banners.length > 1 ? `<span class="tag on">${t("best")}</span>` : ""}<span class="mono">${num(b.avg_views)} <span class="tiny muted">${t("avg_views")}</span></span></div>`).join("")}</div></div>` : ""}
+    ${st.channels.length > 1 ? `<div class="section"><div class="head"><h2>${t("by_channel")}</h2></div><div class="list">${rows(st.channels)}</div></div>` : ""}
+    ${st.accounts.length > 1 ? `<div class="section"><div class="head"><h2>${t("by_account")}</h2></div><div class="list">${rows(st.accounts)}</div></div>` : ""}`
+    : `<div class="section"><div class="list"><div class="empty">${t("no_stats")}</div></div></div>`}
+    <p class="cap">${t("stats_hint")}</p>
+    ${can("editor") ? `<div class="section"><button class="btn block" data-act="stats-refresh">${icon("refresh", "s")}${t("refresh_stats")}</button></div>` : ""}</div>`);
+  sh.querySelector("[data-seg]").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { e.stopPropagation(); closeSheet(); statsSheet(+b.dataset.v); } });
+}
+
+/* ---------------------------------------------------------------- sheets */
+const stack = [];
+function openSheet(title, html) {
+  const el = document.createElement("div"); el.className = "sheet";
+  el.innerHTML = `<div class="bar"><button class="icon-btn" data-close aria-label="${t("close")}">${icon("back")}</button><h1 class="ellipsis">${esc(title)}</h1></div>${html}`;
+  document.body.appendChild(el); stack.push(el); requestAnimationFrame(() => el.classList.add("open"));
+  el.querySelector("[data-close]").onclick = closeSheet;
+  if (tg && tg.BackButton) tg.BackButton.show();
+  document.body.style.overflow = "hidden";
+  return el;
+}
+function closeSheet() {
+  const el = stack.pop(); if (!el) return;
+  el.classList.add("closing"); setTimeout(() => el.remove(), 170);
+  if (!stack.length) { document.body.style.overflow = ""; if (tg && tg.BackButton) tg.BackButton.hide(); }
+}
+
+/* ---------------------------------------------------------------- events */
+document.addEventListener("click", async (e) => {
+  const tab = e.target.closest("[data-tab]"); if (tab) return go(tab.dataset.tab);
+  const segb = e.target.closest("[data-seg] button");
+  if (segb) { const w = segb.parentElement; w.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b === segb)); const hid = w.nextElementSibling; if (hid && hid.type === "hidden") hid.value = segb.dataset.v;
+    if (w.dataset.seg === "qtab") { S.qtab = segb.dataset.v; viewQueue(); } return; }
+  const q = e.target.closest("[data-q]"); if (q) { S.qtab = q.dataset.q; return go("queue"); }
+  const post = e.target.closest("[data-post]"); if (post) return postSheet(+post.dataset.post);
+  const ch = e.target.closest("[data-channel]"); if (ch) return channelSheet(+ch.dataset.channel);
+  const ac = e.target.closest("[data-account]"); if (ac) { await loadBase(); return accountSheet(+ac.dataset.account); }
+  const pr = e.target.closest("[data-preset]"); if (pr) return presetSheet(+pr.dataset.preset);
+  const ins = e.target.closest("[data-ins]"); if (ins) { const ta = ins.closest(".field").querySelector("textarea"); const p = ta.selectionStart ?? ta.value.length; ta.value = ta.value.slice(0, p) + ins.dataset.ins + ta.value.slice(p); ta.focus(); return; }
+  const ir = e.target.closest("[data-item-retry]"); if (ir) { try { await api(`/api/app/items/${ir.dataset.itemRetry}`, {body: {action: "retry"}}); toast(t("saved")); viewQueue(); } catch (err) { fail(err); } return; }
+  const ep = e.target.closest("[data-edit-profile]"); if (ep) { e.stopPropagation(); return profileEditSheet(+ep.dataset.editProfile); }
+  const pp = e.target.closest("[data-pick-profile]"); if (pp) return setProfile(+pp.dataset.pickProfile);
+  const dp = e.target.closest("[data-del-profile]"); if (dp) { if (!confirm(t("sure"))) return; try { await api(`/api/app/profiles/${dp.dataset.delProfile}`, {method: "DELETE"}); closeSheet(); closeSheet(); if (S.profile === +dp.dataset.delProfile) S.profile = 0; await loadProfiles(); profilesSheet(); } catch (err) { fail(err); } return; }
+  const a = e.target.closest("[data-act]"); if (!a) return;
+  const id = +a.dataset.id || 0;
+  try {
+    switch (a.dataset.act) {
+      case "pause": await api("/api/app/pause", {body: {paused: !S.home.paused}}); S.home = null; return viewAir();
+      case "new-channel": await loadBase(); return channelSheet(0);
+      case "new-account": return accountSheet(0);
+      case "go-accounts": return go("accounts");
+      case "farm": return farmSheet();
+      case "make-banner": return bannerSheet();
+      case "new-preset": return presetSheet(0);
+      case "add-win": a.insertAdjacentHTML("beforebegin", winRow("18:00-22:00")); return;
+      case "del-win": a.closest(".win").remove(); return;
+      case "poll": { busy(a, true); const r = await api(`/api/app/channels/${id}/poll`, {body: {}}); busy(a, false); if (r.error) toast(r.error, true); else toast(r.added ? t("added_items", {n: r.added}) : t("no_new")); return; }
+      case "add-url": { const url = prompt("https://"); if (!url) return; await api(`/api/app/channels/${id}/url`, {body: {url}}); toast(t("saved")); return; }
+      case "del-channel": if (!confirm(t("sure"))) return; await api(`/api/app/channels/${id}`, {method: "DELETE"}); toast(t("deleted")); closeSheet(); return viewChannels();
+      case "del-account": if (!confirm(t("sure"))) return; await api(`/api/app/accounts/${id}`, {method: "DELETE"}); toast(t("deleted")); closeSheet(); return viewAccounts();
+      case "del-preset": if (!confirm(t("sure"))) return; await api(`/api/app/presets/${id}`, {method: "DELETE"}); toast(t("deleted")); closeSheet(); closeSheet(); return presetsSheet();
+      case "login": return remoteLogin(id, a);
+      case "cookies": return cookiesSheet(id);
+      case "check": { busy(a, true); const r = await api(`/api/app/accounts/${id}/check`, {body: {}}); busy(a, false); toast(t("st_" + r.status), r.status !== "ok"); closeSheet(); S.accounts = await api("/api/app/accounts"); viewAccounts(); return accountSheet(id); }
+      case "tiktok-auth": { const r = await api(`/api/app/accounts/${id}/tiktok-auth`); if (tg && tg.openLink) tg.openLink(r.url); else window.open(r.url, "_blank"); return; }
+      case "profiles": return profilesSheet();
+      case "resume-acc": { await api(`/api/app/accounts/${id}/resume`, {body: {}}); toast(t("saved")); closeSheet(); S.accounts = await api("/api/app/accounts"); viewAccounts(); return accountSheet(id); }
+      case "stats": return statsSheet();
+      case "stats-refresh": { busy(a, true); const r = await api("/api/app/stats/refresh", {body: {}}); busy(a, false); toast(String(r.updated)); closeSheet(); return statsSheet(); }
+      case "approve-all": { busy(a, true); const r = await api("/api/app/approve-all", {body: {}}); toast(t("approved_toast") + " · " + r.approved); S.home = null; return viewQueue(); }
+      case "report-now": { busy(a, true); await api("/api/app/report", {body: {}}); busy(a, false); toast(t("saved")); return; }
+      case "presets": return presetsSheet();
+      case "assets": return assetsSheet();
+      case "history": return historySheet();
+      case "settings": return settingsSheet();
+      case "group": return groupSheet();
+      case "team": return teamSheet();
+      case "updates": return updatesSheet();
+      case "group-off": if (!confirm(t("sure"))) return; await api("/api/app/group/disconnect", {body: {}}); closeSheet(); return groupSheet();
+      case "dl-cookies": { const sh = openSheet(t("dl_cookies"), `<div class="wrap"><p class="small muted">${t("dl_cookies_hint")}</p><div class="list" style="margin-top:12px"><label class="field"><textarea id="dck" rows="10" spellcheck="false" style="font:12px var(--mono)"></textarea></label></div><div class="section"><button class="btn primary block" id="dcks">${t("save")}</button></div></div>`);
+        $("#dcks", sh).onclick = async () => { try { await api("/api/app/settings/download-cookies", {body: {text: $("#dck", sh).value}}); toast(t("saved")); closeSheet(); closeSheet(); settingsSheet(); } catch (err) { fail(err); } }; return; }
+      case "ytdlp": { busy(a, true); const r = await api("/api/app/ytdlp/update", {body: {}}); busy(a, false); toast("yt-dlp " + r.version); return; }
+      case "upd-check": { busy(a, true); await api("/api/app/updates/check", {body: {}}); closeSheet(); return updatesSheet(); }
+      case "upd-run": { busy(a, true); await api("/api/app/updates/run", {body: {}}); toast(t("saved")); closeSheet(); return updatesSheet(); }
+    }
+  } catch (err) { busy(a, false); fail(err); }
+});
+document.addEventListener("change", async (e) => {
+  const mv = e.target.closest("[data-move]");
+  if (mv) { try { await api(`/api/app/${mv.dataset.move}/${mv.dataset.id}/move`, {body: {profile_id: +mv.value}}); toast(t("saved")); S.channels._ok = false; await loadProfiles(); } catch (err) { fail(err); } return; }
+  const up = e.target.closest("[data-upload-ch]"); if (!up || !up.files[0]) return;
+  const fd = new FormData(); fd.append("file", up.files[0]); fd.append("title", up.files[0].name.replace(/\.[^.]+$/, "")); toast(t("loading"));
+  try { await api(`/api/app/channels/${up.dataset.uploadCh}/upload`, {body: fd}); toast(t("saved")); } catch (err) { fail(err); }
+});
+
+/* ---------------------------------------------------------------- start */
+function theme() {
+  const dark = tg ? tg.colorScheme !== "light" : !matchMedia("(prefers-color-scheme: light)").matches;
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  if (tg) { try { const bg = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(); tg.setHeaderColor(bg); tg.setBackgroundColor(bg); tg.setBottomBarColor && tg.setBottomBarColor(bg); } catch (e) {} }
+}
+async function start() {
+  try { S.entered = sessionStorage.getItem("entered") === "1"; } catch (e) {}
+  if (tg) { tg.ready(); tg.expand(); tg.onEvent("themeChanged", theme); tg.BackButton.onClick(closeSheet); }
+  theme();
+  if (!INIT) { setView(`<div class="wrap"><div class="list"><div class="empty"><h2>${t("no_access")}</h2><p>${t("open_in_tg")}</p></div></div></div>`); return; }
+  try { S.profile = +(localStorage.getItem("profile") || 0) || 0; } catch (e) {}
+  try { S.me = await api("/api/app/me"); LANG = S.me.lang || LANG; await loadProfiles(); }
+  catch (e) { setView(`<div class="wrap"><div class="list"><div class="empty"><h2>${t("no_access")}</h2><p class="mono small">${esc(e.message)}</p></div></div></div>`); return; }
+  const qs = new URLSearchParams(location.search);
+  const want = qs.get("tab");
+  const loginId = +qs.get("login") || 0;
+  renderTabs(); go(["channels", "queue", "accounts", "more"].includes(want) ? want : (loginId ? "accounts" : "air"));
+  if (want === "updates") updatesSheet();
+  // Deeplink from the group bot: /login <id> → open the sign-in window
+  // for that account straight away.
+  if (loginId) {
+    setTimeout(async () => {
+      try { S.accounts = await api("/api/app/accounts"); } catch (e) {}
+      const acc = (S.accounts || []).find(a => a.id === loginId);
+      if (acc) { accountSheet(loginId); setTimeout(() => remoteLogin(loginId, null), 300); }
+    }, 400);
+  }
+  setInterval(() => { if (S.tab === "air" && !stack.length && document.visibilityState === "visible") viewAir(); }, 30000);
+}
+start();
+</script>
+</body>
+</html>

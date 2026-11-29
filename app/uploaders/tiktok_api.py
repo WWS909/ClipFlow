@@ -1,0 +1,197 @@
+"""
+TikTok's official Content Posting API.
+
+Needs an app at developers.tiktok.com with the Content Posting API and Login
+Kit, its client key and secret in the mini app (Settings -> TikTok API), and
+the redirect URI https://<your domain>/api/tiktok/callback registered there.
+A temporary Cloudflare address changes on restart, so use a domain for this.
+
+  mode "direct"  posts at once; until TikTok audits the app every post is
+                 private ("SELF_ONLY") whatever privacy is asked for
+  mode "inbox"   the video lands in the TikTok app's inbox as a draft and the
+                 person publishes it with one tap — works without an audit
+"""
+
+from __future__ import annotations
+
+import math
+import secrets
+import time
+from urllib.parse import urlencode
+
+import httpx
+
+from . import Job, Result, SessionExpired, UploadError
+
+API = "https://open.tiktokapis.com"
+AUTH_URL = "https://www.tiktok.com/v2/auth/authorize/"
+SCOPES = "user.info.basic,video.publish,video.upload"
+MIN_CHUNK = 5 * 1024 * 1024
+MAX_CHUNK = 64 * 1024 * 1024
+
+
+def _app():
+    from .. import core
+    from ..db import SessionLocal
+    with SessionLocal() as db:
+        return core.get(db, "tiktok_client_key"), core.get(db, "tiktok_client_secret")
+
+
+def redirect_uri() -> str:
+    from ..config import settings as env
+    return f"{env.public_url}/api/tiktok/callback"
+
+
+def authorize_url(state: str) -> str:
+    key, _secret = _app()
+    if not key:
+        raise UploadError("TikTok client key is not set (Settings → TikTok API)", retry=False)
+    return AUTH_URL + "?" + urlencode({"client_key": key, "scope": SCOPES, "response_type": "code",
+                                       "redirect_uri": redirect_uri(), "state": state})
+
+
+def new_state() -> str:
+    return secrets.token_urlsafe(18)
+
+
+def _token_request(data: dict) -> dict:
+    key, secret = _app()
+    try:
+        r = httpx.post(f"{API}/v2/oauth/token/", timeout=30,
+                       data={"client_key": key, "client_secret": secret, **data},
+                       headers={"Content-Type": "application/x-www-form-urlencoded"})
+        body = r.json()
+    except (httpx.HTTPError, ValueError) as e:
+        raise UploadError(f"TikTok token: {e.__class__.__name__}") from e
+    if not body.get("access_token"):
+        raise UploadError("TikTok token: " + str(body.get("error_description") or body.get("error")
+                                                 or body)[:200], retry=False)
+    t = int(time.time())
+    return {"access_token": body["access_token"], "refresh_token": body.get("refresh_token", ""),
+            "open_id": body.get("open_id", ""), "scope": body.get("scope", ""),
+            "expires_at": t + int(body.get("expires_in") or 86400) - 120,
+            "refresh_expires_at": t + int(body.get("refresh_expires_in") or 31536000)}
+
+
+def exchange_code(code: str) -> dict:
+    return _token_request({"code": code, "grant_type": "authorization_code",
+                           "redirect_uri": redirect_uri()})
+
+
+def _access_token(account) -> str:
+    api = dict(account.api or {})
+    if not api.get("access_token"):
+        raise SessionExpired("not connected to the TikTok API")
+    if api.get("expires_at", 0) > time.time():
+        return api["access_token"]
+    if not api.get("refresh_token") or api.get("refresh_expires_at", 0) < time.time():
+        raise SessionExpired("TikTok API access expired — connect again")
+    fresh = _token_request({"grant_type": "refresh_token", "refresh_token": api["refresh_token"]})
+    api.update(fresh)
+    from ..db import SessionLocal
+    from ..models import Account
+    with SessionLocal() as db:
+        row = db.get(Account, account.id)
+        if row is not None:
+            row.api = api
+            db.commit()
+    account.api = api
+    return api["access_token"]
+
+
+def _post(token: str, path: str, payload: dict) -> dict:
+    try:
+        r = httpx.post(f"{API}{path}", json=payload, timeout=60,
+                       headers={"Authorization": f"Bearer {token}",
+                                "Content-Type": "application/json; charset=UTF-8"})
+        body = r.json()
+    except (httpx.HTTPError, ValueError) as e:
+        raise UploadError(f"TikTok API: {e.__class__.__name__}") from e
+    err = body.get("error") or {}
+    code = err.get("code", "ok")
+    if code not in ("ok", ""):
+        if code in ("access_token_invalid", "scope_not_authorized"):
+            raise SessionExpired(f"TikTok API: {code}")
+        retry = code in ("rate_limit_exceeded", "internal_error", "spam_risk_too_many_posts")
+        raise UploadError(f"TikTok API: {code} {err.get('message', '')}".strip()[:300], retry=retry)
+    return body.get("data") or {}
+
+
+def chunk_plan(size: int) -> tuple[int, int]:
+    """(chunk_size, total_chunk_count) by TikTok's media transfer rules."""
+    if size <= MIN_CHUNK:
+        return size, 1
+    chunk = min(MAX_CHUNK, max(MIN_CHUNK, 10 * 1024 * 1024))
+    return chunk, max(1, math.floor(size / chunk))
+
+
+def _upload_file(url: str, path, size: int, chunk: int, count: int) -> None:
+    with open(path, "rb") as f:
+        for i in range(count):
+            start = i * chunk
+            end = size - 1 if i == count - 1 else start + chunk - 1
+            f.seek(start)
+            data = f.read(end - start + 1)
+            try:
+                r = httpx.put(url, content=data, timeout=300, headers={
+                    "Content-Type": "video/mp4", "Content-Length": str(len(data)),
+                    "Content-Range": f"bytes {start}-{end}/{size}"})
+            except httpx.HTTPError as e:
+                raise UploadError(f"TikTok upload: {e.__class__.__name__}") from e
+            if r.status_code not in (200, 201, 206):
+                raise UploadError(f"TikTok upload: HTTP {r.status_code}")
+
+
+def creator_info(account) -> dict:
+    return _post(_access_token(account), "/v2/post/publish/creator_info/query/", {})
+
+
+def publish(account, job: Job) -> Result:
+    token = _access_token(account)
+    size = job.path.stat().st_size
+    chunk, count = chunk_plan(size)
+    source = {"source": "FILE_UPLOAD", "video_size": size, "chunk_size": chunk,
+              "total_chunk_count": count}
+    mode = (account.api or {}).get("mode", "inbox")
+    if mode == "direct":
+        info = _post(token, "/v2/post/publish/creator_info/query/", {})
+        options = info.get("privacy_level_options") or ["SELF_ONLY"]
+        wanted = (account.api or {}).get("privacy", "PUBLIC_TO_EVERYONE")
+        privacy = wanted if wanted in options else ("SELF_ONLY" if "SELF_ONLY" in options else options[0])
+        data = _post(token, "/v2/post/publish/video/init/", {
+            "post_info": {"title": job.caption[:2200], "privacy_level": privacy,
+                          "disable_duet": False, "disable_stitch": False, "disable_comment": False,
+                          "brand_content_toggle": False,
+                          "brand_organic_toggle": bool(job.options.get("own_brand"))},
+            "source_info": source})
+    else:
+        data = _post(token, "/v2/post/publish/inbox/video/init/", {"source_info": source})
+    publish_id, upload_url = data.get("publish_id"), data.get("upload_url")
+    if not publish_id or not upload_url:
+        raise UploadError("TikTok API gave no upload address")
+    _upload_file(upload_url, job.path, size, chunk, count)
+    end = time.time() + 15 * 60
+    status = ""
+    while time.time() < end:
+        time.sleep(6)
+        st = _post(token, "/v2/post/publish/status/fetch/", {"publish_id": publish_id})
+        status = st.get("status", "")
+        if status == "FAILED":
+            raise UploadError("TikTok: " + str(st.get("fail_reason") or "failed"))
+        if status in ("PUBLISH_COMPLETE", "SEND_TO_USER_INBOX"):
+            ids = st.get("publicaly_available_post_id") or st.get("publicly_available_post_id") or []
+            url = f"https://www.tiktok.com/video/{ids[0]}" if ids else ""
+            note = "in the TikTok inbox: publish it from the app" if status == "SEND_TO_USER_INBOX" \
+                else ("private until the app is audited" if not ids else "")
+            return Result(url=url, remote_id=str(ids[0]) if ids else publish_id, note=note)
+    raise UploadError(f"TikTok did not finish processing ({status or 'no status'})")
+
+
+def check(account) -> tuple[bool, str]:
+    try:
+        info = creator_info(account)
+        return True, "@" + info["creator_username"] if info.get("creator_username") else ""
+    except SessionExpired as e:
+        return False, str(e)
+    except UploadError as e:
+        return False, str(e)

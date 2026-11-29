@@ -1,0 +1,58 @@
+# ShortsRelay — the service plus, depending on the server, one way in from outside.
+#
+# install.sh picks the mode and writes it to .env as COMPOSE_PROFILES:
+#
+#   tunnel  a temporary Cloudflare address, no domain needed; it changes when
+#           the tunnel restarts and the service follows it by itself
+#   caddy   own Caddy on ports 80/443 with an automatic certificate
+#           (a server with a domain and free ports)
+#   (empty) an existing Caddy/nginx on the server reaches 127.0.0.1:${LOCAL_PORT}
+#
+# By hand:  cp .env.example .env  (fill it in)  &&  docker compose up -d --build
+
+services:
+  app:
+    build:
+      context: .
+      args:
+        INSTALL_WHISPER: ${INSTALL_WHISPER:-0}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /app/data
+    volumes:
+      - ./data:/app/data
+    # Only a proxy reaches it; with an existing proxy it listens on localhost.
+    ports:
+      - "127.0.0.1:${LOCAL_PORT:-8090}:8000"
+    shm_size: "512mb"         # Chromium needs more shared memory than Docker's 64 MB
+    networks:
+      default:
+        aliases: [shortsrelay-app]
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: [tunnel]
+    restart: unless-stopped
+    depends_on: [app]
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:2000 --url http://app:8000
+
+  caddy:
+    image: caddy:2
+    profiles: [caddy]
+    restart: unless-stopped
+    depends_on: [app]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

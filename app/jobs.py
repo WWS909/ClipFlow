@@ -1,0 +1,156 @@
+"""
+Background jobs: one small loop per job, the work in a worker thread so the
+web server stays responsive while ffmpeg or a browser is busy. Heavy jobs
+(montage, publishing) run one at a time.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import core, pipeline, tg
+from .db import SessionLocal
+from .models import Account, now
+
+STATE: dict[str, dict] = {}
+_locks = {"work": threading.Lock(), "publish": threading.Lock(), "accounts": threading.Lock()}
+CURRENT: dict[str, str] = {"work": "", "publish": ""}
+
+
+def _run(fn) -> None:
+    name = fn.__name__
+    db = SessionLocal()
+    started = time.time()
+    try:
+        fn(db)
+        STATE[name] = {"at": int(started), "ms": int((time.time() - started) * 1000), "error": ""}
+    except Exception as e:  # noqa: BLE001 — a job must never die
+        core.log.exception("job %s failed", name)
+        STATE[name] = {"at": int(started), "ms": int((time.time() - started) * 1000),
+                       "error": (str(e) or e.__class__.__name__)[:200]}
+    finally:
+        db.close()
+
+
+async def _every(seconds: int, fn, delay: int = 5) -> None:
+    await asyncio.sleep(delay)
+    while True:
+        await asyncio.to_thread(_run, fn)
+        await asyncio.sleep(seconds)
+
+
+def start() -> list[asyncio.Task]:
+    from .config import settings as env
+    jobs = [
+        (30, job_poll, 10),
+        (8, job_work, 15),
+        (15, job_publish, 20),
+        (6 * 3600, job_accounts, 120),
+        (6 * 3600, job_cleanup, 600),
+        (3600, job_updates, 60),
+        (7 * 86400, job_ytdlp, 1800),
+        (900, job_stats, 300),
+        (300, job_report, 90),
+    ]
+    if env.tunnel_metrics_url:
+        jobs.append((30, job_tunnel, 3))
+    return [asyncio.create_task(_every(sec, fn, d)) for sec, fn, d in jobs]
+
+
+def job_poll(db: Session) -> None:
+    pipeline.poll_due(db)
+
+
+def job_work(db: Session) -> None:
+    if core.get(db, "paused") == "1":
+        return
+    if not _locks["work"].acquire(blocking=False):
+        return
+    try:
+        item = pipeline.next_item(db)
+        if item is not None:
+            CURRENT["work"] = f"{item.id}"
+            pipeline.process_item(db, item)
+    finally:
+        CURRENT["work"] = ""
+        _locks["work"].release()
+
+
+def job_publish(db: Session) -> None:
+    if core.get(db, "paused") == "1":
+        return
+    if not _locks["publish"].acquire(blocking=False):
+        return
+    try:
+        for post in pipeline.due_posts(db):
+            CURRENT["publish"] = f"{post.id}"
+            pipeline.publish_post(db, post)
+            if core.get(db, "paused") == "1":
+                break
+    finally:
+        CURRENT["publish"] = ""
+        _locks["publish"].release()
+
+
+def check_account(db: Session, acc: Account) -> tuple[bool, str]:
+    from . import uploaders
+    with _locks["accounts"]:
+        ok, note = uploaders.check(acc)
+    acc.checked_at = now()
+    if ok:
+        acc.status, acc.status_note = "ok", ""
+        if note:
+            acc.handle = note
+    else:
+        was = acc.status
+        acc.status, acc.status_note = ("expired" if "expired" in note or "not signed" in note
+                                       or "connect" in note else "error"), note[:300]
+        if was == "ok" and acc.status == "expired":
+            tg.to_errors(db, core.t(core.lang(db), "session_expired",
+                                    account=pipeline._account_label(acc)), profile_id=acc.profile_id,
+                         markup=tg.login_button(acc.id, core.t(core.lang(db), "sign_in")))
+    db.commit()
+    return ok, note
+
+
+def job_accounts(db: Session) -> None:
+    for acc in db.scalars(select(Account).where(Account.paused.is_(False))).all():
+        if acc.status in ("ok", "error") and now() - acc.checked_at > 12 * 3600:
+            check_account(db, acc)
+
+
+def job_cleanup(db: Session) -> None:
+    pipeline.cleanup(db)
+
+
+def job_updates(db: Session) -> None:
+    from . import updates
+    updates.tick(db)
+
+
+def job_ytdlp(db: Session) -> None:
+    from . import sources
+    try:
+        version = sources.update_ytdlp()
+        core.event(db, f"yt-dlp updated: {version}")
+    except Exception as e:  # noqa: BLE001
+        core.event(db, f"yt-dlp update failed: {str(e)[:200]}", "warn")
+
+
+def job_stats(db: Session) -> None:
+    from . import stats
+    stats.refresh(db)
+
+
+def job_report(db: Session) -> None:
+    from . import stats
+    stats.daily_report(db)
+
+
+def job_tunnel(db: Session) -> None:
+    tg.follow_tunnel(db)

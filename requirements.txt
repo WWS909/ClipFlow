@@ -1,0 +1,15 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30
+sqlalchemy>=2.0,<3
+httpx>=0.27,<1
+pydantic>=2.6,<3
+python-multipart>=0.0.9
+Pillow>=10
+# downloading from YouTube and TikTok; kept fresh in data/.ytdlp by the app
+yt-dlp[default]>=2025.11.12
+# the browser that publishes videos
+playwright>=1.47
+# the intro voice (no key needed)
+edge-tts>=6.1
+# PostgreSQL instead of SQLite: DATABASE_URL=postgresql+psycopg://...
+psycopg[binary]>=3.1

@@ -1,0 +1,15 @@
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# Videos uploaded from the app are the biggest requests.
+	request_body {
+		max_size 1100MB
+	}
+
+	reverse_proxy app:8000
+}

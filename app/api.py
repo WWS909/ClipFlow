@@ -1,0 +1,1356 @@
+"""
+The mini app's API (/api/app/*) and signed media links (/media/*).
+
+Every /api/app request carries Telegram's signed initData; roles decide what
+each person may do (app/auth.py). Videos and pictures are opened by <video>
+and <img>, which cannot send headers, so their links carry a short-lived
+signature instead.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import mimetypes
+import re
+import secrets
+import shutil
+import threading
+import time
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from . import auth, browser, core, farm, jobs, montage, pipeline, profiles, safety, scheduler, sources, tg, updates
+from .config import settings as env
+from .db import get_db
+from .models import (Account, Asset, Channel, ChannelTarget, Clip, Event, Item, Member, Post, Preset,
+                     Profile, now)
+
+router = APIRouter()
+viewer, editor, admin, owner = (auth.need(r) for r in ("viewer", "editor", "admin", "owner"))
+MAX_UPLOAD_MB = 1024
+_preview_lock = threading.Lock()
+_oauth_states: dict[str, tuple[int, float]] = {}
+
+
+# ------------------------------------------------------------------ signed media links
+def sign(kind: str, ident: str, hours: int = 12) -> str:
+    exp = int(time.time()) + hours * 3600
+    mac = hmac.new(env.secret_key.encode(), f"{kind}:{ident}:{exp}".encode(), hashlib.sha256)
+    return f"/media/{kind}/{ident}?e={exp}&s={mac.hexdigest()[:32]}"
+
+
+def _check(kind: str, ident: str, e: int, s: str) -> None:
+    if e < time.time():
+        raise HTTPException(403, "link expired")
+    mac = hmac.new(env.secret_key.encode(), f"{kind}:{ident}:{e}".encode(), hashlib.sha256)
+    if not hmac.compare_digest(mac.hexdigest()[:32], s or ""):
+        raise HTTPException(403, "bad link")
+
+
+@router.get("/media/{kind}/{ident}")
+def media(kind: str, ident: str, e: int = 0, s: str = "", db: Session = Depends(get_db)):
+    _check(kind, ident, e, s)
+    path: str = ""
+    if kind in ("clip", "thumb"):
+        clip = db.get(Clip, int(ident)) if ident.isdigit() else None
+        path = (clip.path if kind == "clip" else clip.thumb) if clip else ""
+    elif kind == "asset":
+        a = db.get(Asset, int(ident)) if ident.isdigit() else None
+        path = a.path if a else ""
+    elif kind == "shot":
+        p = db.get(Post, int(ident)) if ident.isdigit() else None
+        path = p.debug_shot if p else ""
+    elif kind == "preview":
+        cand = core.media_dir("previews") / f"{ident}.mp4"
+        path = str(cand) if re.fullmatch(r"[\w-]{6,40}", ident) else ""
+    if not path or not Path(path).exists():
+        raise HTTPException(404, "file is gone")
+    return FileResponse(path, media_type=mimetypes.guess_type(path)[0] or "application/octet-stream",
+                        headers={"Cache-Control": "private, max-age=3600"})
+
+
+# ------------------------------------------------------------------ profile scope
+def scoped(q, column, user: dict):
+    ids = auth.profile_filter(user)
+    return q if ids is None else q.where(column.in_(ids))
+
+
+def own(user: dict, obj):
+    """404 for things of a profile this person may not see."""
+    if obj is None:
+        _404()
+    allowed = user.get("_allowed")
+    if allowed is not None and getattr(obj, "profile_id", None) not in allowed:
+        _404()
+    return obj
+
+
+def own_ch(user: dict, db: Session, obj):
+    if obj is None:
+        _404()
+    own(user, db.get(Channel, obj.channel_id))
+    return obj
+
+
+def new_profile_id(user: dict, db: Session) -> int:
+    if user.get("_profile"):
+        return user["_profile"]
+    allowed = user.get("_allowed")
+    return allowed[0] if allowed else profiles.default_id(db)
+
+
+# ------------------------------------------------------------------ views
+def account_view(a: Account) -> dict:
+    return {"id": a.id, "profile_id": a.profile_id, "platform": a.platform, "method": a.method, "name": a.name, "handle": a.handle,
+            "proxy": a.proxy, "status": a.status, "status_note": a.status_note, "checked_at": a.checked_at,
+            "paused": a.paused, "options": a.options or {}, "signed": browser.has_session(a.id)
+            if a.method == "web" else bool((a.api or {}).get("access_token")),
+            "api_mode": (a.api or {}).get("mode", "inbox"), "api_privacy": (a.api or {}).get("privacy", ""),
+            "cooldown_until": a.cooldown_until if safety.cooling(a) else 0, "fails": a.fails,
+            "warmup": safety.warmup_day(a), "low_reach": bool((a.options or {}).get("low_reach"))}
+
+
+def channel_view(db: Session, c: Channel) -> dict:
+    queued = db.scalar(select(func.count(Post.id)).where(
+        Post.channel_id == c.id, Post.status.in_(("approval", "scheduled")))) or 0
+    published = db.scalar(select(func.count(Post.id)).where(
+        Post.channel_id == c.id, Post.status == "published")) or 0
+    return {"id": c.id, "profile_id": c.profile_id, "name": c.name, "source_kind": c.source_kind, "source_ref": c.source_ref,
+            "source_title": c.source_title, "enabled": c.enabled, "approval": c.approval,
+            "since": c.since, "only_shorts": c.only_shorts, "max_duration": c.max_duration,
+            "poll_minutes": c.poll_minutes, "polled_at": c.polled_at, "poll_error": c.poll_error,
+            "caption_template": c.caption_template, "hashtags": c.hashtags, "strip_tags": c.strip_tags,
+            "preset_id": c.preset_id, "schedule": scheduler_view(c.schedule), "options": c.options or {},
+            "targets": [a.id for a in c.targets], "topic": bool(c.topic_id),
+            "queued": queued, "published": published}
+
+
+def scheduler_view(s: dict | None) -> dict:
+    n = scheduler.normalized(s)
+    return {"windows": [f"{a // 60:02d}:{a % 60:02d}-{b // 60:02d}:{b % 60:02d}" for a, b in n["windows"]],
+            "per_day": n["per_day"], "gap": n["gap"], "jitter": n["jitter"], "delay": n["delay"]}
+
+
+def post_view(db: Session, p: Post) -> dict:
+    clip = p.clip
+    item = db.get(Item, clip.item_id) if clip else None
+    acc = p.account
+    alive = bool(clip and Path(clip.path).exists())
+    return {"id": p.id, "clip_id": p.clip_id, "channel_id": p.channel_id, "account_id": p.account_id,
+            "account": pipeline._account_label(acc), "platform": acc.platform if acc else "",
+            "caption": p.caption, "status": p.status, "scheduled_at": p.scheduled_at,
+            "published_at": p.published_at, "attempts": p.attempts, "error": p.error,
+            "url": p.remote_url, "title": item.title if item else "",
+            "views": p.views, "likes": p.likes, "comments": p.comments,
+            "part": clip.part if clip else 1, "parts": clip.parts if clip else 1,
+            "duration": clip.duration if clip else 0,
+            "thumb": sign("thumb", str(clip.id)) if clip and clip.thumb and Path(clip.thumb).exists() else "",
+            "video": sign("clip", str(clip.id)) if alive else "",
+            "shot": sign("shot", str(p.id)) if p.debug_shot and Path(p.debug_shot).exists() else ""}
+
+
+def item_view(i: Item) -> dict:
+    return {"id": i.id, "channel_id": i.channel_id, "title": i.title, "url": i.url, "status": i.status,
+            "error": i.error, "published_at": i.published_at, "created_at": i.created_at,
+            "duration": i.duration, "attempts": i.attempts}
+
+
+def asset_view(a: Asset) -> dict:
+    return {"id": a.id, "name": a.name, "kind": a.kind, "width": a.width, "height": a.height,
+            "duration": a.duration, "size": a.size, "url": sign("asset", str(a.id))}
+
+
+# ------------------------------------------------------------------ me & home
+@router.get("/api/app/me")
+def me(user: dict = Depends(viewer), db: Session = Depends(get_db)):
+    return {"id": user["id"], "name": user.get("first_name", ""), "role": user["_role"],
+            # only a language chosen in Settings overrides the one of the person's Telegram
+            "lang": core.get(db, "lang") or "", "version": updates.version()}
+
+
+@router.get("/api/app/home")
+def home(user: dict = Depends(viewer), db: Session = Depends(get_db)):
+    ids = auth.profile_filter(user)
+    def posts_q(*where):
+        q = select(Post).join(Channel, Post.channel_id == Channel.id).where(*where)
+        return q if ids is None else q.where(Channel.profile_id.in_(ids))
+    counts = dict(db.execute(scoped(select(Post.status, func.count(Post.id)).join(
+        Channel, Post.channel_id == Channel.id), Channel.profile_id, user).group_by(Post.status)).all())
+    upcoming = db.scalars(posts_q(Post.status == "scheduled").order_by(Post.scheduled_at).limit(5)).all()
+    recent = db.scalars(posts_q(Post.status == "published").order_by(Post.published_at.desc()).limit(5)).all()
+    today = int(time.time()) - 86400
+    working = None
+    if jobs.CURRENT.get("work"):
+        it = db.get(Item, int(jobs.CURRENT["work"]))
+        ch = db.get(Channel, it.channel_id) if it else None
+        if it and ch and (ids is None or ch.profile_id in ids):
+            working = {"title": it.title, "status": it.status}
+    warnings = []
+    if not env.bot_token:
+        warnings.append({"code": "no_token"})
+    if not env.https:
+        warnings.append({"code": "not_https"})
+    accounts = db.scalars(scoped(select(Account), Account.profile_id, user)).all()
+    for a in accounts:
+        if a.status == "expired" and not a.paused:
+            warnings.append({"code": "expired", "arg": pipeline._account_label(a)})
+    for a in accounts:
+        if safety.cooling(a):
+            warnings.append({"code": "cooldown", "arg": pipeline._account_label(a)
+                             + " · " + core.fmt_time(a.cooldown_until, db)})
+        elif (a.options or {}).get("low_reach"):
+            warnings.append({"code": "low_reach", "arg": pipeline._account_label(a)})
+    for label in safety.shared_addresses(list(accounts)):
+        warnings.append({"code": "shared_ip", "arg": label})
+    if not tg.group_id(db, user.get("_profile") or None):
+        warnings.append({"code": "no_group"})
+    free = pipeline.free_space_mb()
+    if free and free < 2048:
+        warnings.append({"code": "disk", "arg": f"{free} MB"})
+    week = now() - 7 * 86400
+    views = db.scalar(select(func.coalesce(func.sum(Post.views), 0)).select_from(Post).join(
+        Channel, Post.channel_id == Channel.id).where(
+        Post.status == "published", Post.published_at >= week,
+        *([Channel.profile_id.in_(ids)] if ids is not None else []))) or 0
+    # Account health breakdown for the farm dashboard: one bucket each so
+    # the app can show a colour-coded row at a glance.
+    health = {"ok": 0, "expired": 0, "cooldown": 0, "paused": 0, "low_reach": 0, "new": 0}
+    for a in accounts:
+        if a.paused:
+            health["paused"] += 1
+        elif safety.cooling(a):
+            health["cooldown"] += 1
+        elif a.status == "expired" or a.status == "error":
+            health["expired"] += 1
+        elif (a.options or {}).get("low_reach"):
+            health["low_reach"] += 1
+        elif a.status == "ok":
+            health["ok"] += 1
+        else:
+            health["new"] += 1
+    return {
+        "paused": core.get(db, "paused") == "1",
+        "counts": {"approval": counts.get("approval", 0), "scheduled": counts.get("scheduled", 0),
+                   "published": counts.get("published", 0), "failed": counts.get("failed", 0)},
+        "published_today": db.scalar(select(func.count()).select_from(
+            posts_q(Post.status == "published", Post.published_at >= today).subquery())) or 0,
+        "channels": db.scalar(select(func.count()).select_from(
+            scoped(select(Channel.id), Channel.profile_id, user).subquery())) or 0,
+        "accounts": len(accounts),
+        "health": health,
+        "views_week": int(views),
+        "upcoming": [post_view(db, p) for p in upcoming],
+        "recent": [post_view(db, p) for p in recent],
+        "working": working, "publishing": bool(jobs.CURRENT.get("publish")),
+        "warnings": warnings, "tz": core.tz(db).key, "now": now(),
+    }
+
+
+class PauseIn(BaseModel):
+    paused: bool
+
+
+@router.post("/api/app/pause")
+def pause(body: PauseIn, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    core.put(db, "paused", "1" if body.paused else "0")
+    core.event(db, ("Paused" if body.paused else "Resumed") + f" by {user.get('first_name', user['id'])}", "warn")
+    return {"paused": body.paused}
+
+
+# ------------------------------------------------------------------ channels
+class ChannelIn(BaseModel):
+    name: str = Field(default="", max_length=120)
+    source_kind: str = "youtube"
+    source_ref: str = Field(default="", max_length=300)
+    enabled: bool = True
+    approval: bool = True
+    since: int = 0
+    only_shorts: bool = True
+    max_duration: int = 0
+    poll_minutes: int = 10
+    caption_template: str = Field(default="{title}\n\n{hashtags}", max_length=3000)
+    hashtags: str = Field(default="", max_length=500)
+    strip_tags: str = Field(default="#shorts #short", max_length=200)
+    preset_id: int | None = None
+    schedule: dict = Field(default_factory=dict)
+    options: dict = Field(default_factory=dict)
+    targets: list[int] = Field(default_factory=list)
+
+
+def _apply_channel(db: Session, c: Channel, body: ChannelIn, allowed: list[int] | None = None) -> None:
+    if body.source_kind not in ("youtube", "tiktok", "manual"):
+        raise HTTPException(400, "unknown source")
+    if body.source_kind != "manual" and not body.source_ref.strip():
+        raise HTTPException(400, "give the channel link or @name")
+    if c.source_ref != body.source_ref.strip() or c.source_kind != body.source_kind:
+        c.source_id = ""
+        c.source_title = ""
+    for key in ("name", "source_kind", "enabled", "approval", "only_shorts", "caption_template",
+                "hashtags", "strip_tags", "options"):
+        setattr(c, key, getattr(body, key))
+    c.source_ref = body.source_ref.strip()
+    c.max_duration = max(0, body.max_duration)
+    c.poll_minutes = min(1440, max(2, body.poll_minutes))
+    c.since = body.since or c.since or now()
+    c.preset_id = body.preset_id if body.preset_id and db.get(Preset, body.preset_id) else None
+    c.schedule = scheduler_view(body.schedule)
+    if not c.name.strip():
+        c.name = c.source_ref.rstrip("/").split("/")[-1] or "Manual"
+    db.flush()
+    db.query(ChannelTarget).filter(ChannelTarget.channel_id == c.id).delete()
+    for aid in dict.fromkeys(body.targets):
+        acc = db.get(Account, aid)
+        if acc is not None and (allowed is None or acc.profile_id in allowed):
+            db.add(ChannelTarget(channel_id=c.id, account_id=aid))
+
+
+@router.get("/api/app/channels")
+def channels(user: dict = Depends(viewer), db: Session = Depends(get_db)):
+    q = scoped(select(Channel).order_by(Channel.id), Channel.profile_id, user)
+    return [channel_view(db, c) for c in db.scalars(q).all()]
+
+
+@router.post("/api/app/channels")
+def channel_create(body: ChannelIn, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    c = Channel(source_kind=body.source_kind, profile_id=new_profile_id(user, db))
+    db.add(c)
+    db.flush()
+    _apply_channel(db, c, body, user.get("_allowed"))
+    db.commit()
+    db.refresh(c)
+    tg.ensure_topic(db, c)
+    core.event(db, f"Channel «{c.name}» created", "ok", c.id)
+    return channel_view(db, c)
+
+
+@router.put("/api/app/channels/{cid}")
+def channel_update(cid: int, body: ChannelIn, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    c = own(user, db.get(Channel, cid))
+    old_name = c.name
+    old_targets = {a.id for a in c.targets}
+    _apply_channel(db, c, body, user.get("_allowed"))
+    db.commit()
+    db.refresh(c)
+    if {a.id for a in c.targets} - old_targets:
+        pipeline.backfill_posts(db, c)          # recent videos also go to the new accounts
+    if old_name != c.name:
+        tg.rename_topic(db, c)
+    return channel_view(db, c)
+
+
+@router.delete("/api/app/channels/{cid}")
+def channel_delete(cid: int, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    c = own(user, db.get(Channel, cid))
+    gid = tg.group_id(db)
+    if gid and c.topic_id:
+        tg.call("closeForumTopic", {"chat_id": gid, "message_thread_id": c.topic_id})
+    core.event(db, f"Channel «{c.name}» deleted", "warn")
+    db.delete(c)
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/api/app/channels/{cid}/poll")
+async def channel_poll(cid: int, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    c = own(user, db.get(Channel, cid))
+    if c.source_kind == "manual":
+        return {"added": 0, "error": ""}
+
+    def go():
+        from .db import SessionLocal
+        with SessionLocal() as s:
+            ch = s.get(Channel, cid)
+            n = pipeline.poll_channel(s, ch)
+            return n, ch.poll_error, ch.source_title
+    added, error, title = await asyncio.to_thread(go)
+    return {"added": added, "error": error, "source_title": title}
+
+
+class UrlIn(BaseModel):
+    url: str = Field(max_length=500)
+
+
+@router.post("/api/app/channels/{cid}/url")
+def channel_add_url(cid: int, body: UrlIn, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    c = own(user, db.get(Channel, cid))
+    if not re.match(r"https?://", body.url.strip()):
+        raise HTTPException(400, "a link starting with https://")
+    item = pipeline.add_url(db, c, body.url.strip())
+    return item_view(item)
+
+
+@router.post("/api/app/channels/{cid}/upload")
+async def channel_upload(cid: int, file: UploadFile = File(...), title: str = Form(""),
+                         user: dict = Depends(editor), db: Session = Depends(get_db)):
+    c = own(user, db.get(Channel, cid))
+    tmp = core.media_dir("incoming") / f"up_{secrets.token_hex(6)}{Path(file.filename or 'v.mp4').suffix or '.mp4'}"
+    await _save_upload(file, tmp, MAX_UPLOAD_MB)
+    if not montage.probe(tmp).width:
+        tmp.unlink(missing_ok=True)
+        raise HTTPException(400, "not a video")
+    item = pipeline.add_manual(db, c, tmp, title=title or Path(file.filename or "").stem)
+    return item_view(item)
+
+
+# ------------------------------------------------------------------ items & queue
+@router.get("/api/app/items")
+def items(status: str = "", channel: int = 0, limit: int = Query(50, le=200),
+          user: dict = Depends(viewer), db: Session = Depends(get_db)):
+    q = scoped(select(Item).join(Channel, Item.channel_id == Channel.id), Channel.profile_id, user) \
+        .order_by(Item.id.desc()).limit(limit)
+    if status:
+        q = q.where(Item.status.in_(status.split(",")))
+    if channel:
+        q = q.where(Item.channel_id == channel)
+    return [item_view(i) for i in db.scalars(q).all()]
+
+
+class ItemAction(BaseModel):
+    action: str
+
+
+@router.post("/api/app/items/{iid}")
+def item_action(iid: int, body: ItemAction, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    i = own_ch(user, db, db.get(Item, iid))
+    if body.action == "retry" and i.status in ("failed", "skipped", "new"):
+        i.status, i.attempts, i.retry_at, i.error = "new", 0, 0, ""
+    elif body.action == "skip" and i.status in ("new", "failed"):
+        i.status = "skipped"
+    else:
+        raise HTTPException(400, "not now")
+    db.commit()
+    return item_view(i)
+
+
+@router.get("/api/app/posts")
+def posts(status: str = "", channel: int = 0, limit: int = Query(60, le=200),
+          user: dict = Depends(viewer), db: Session = Depends(get_db)):
+    q = scoped(select(Post).join(Channel, Post.channel_id == Channel.id), Channel.profile_id, user)
+    if status:
+        q = q.where(Post.status.in_(status.split(",")))
+    if channel:
+        q = q.where(Post.channel_id == channel)
+    if status in ("scheduled", "approval", "approval,scheduled"):
+        q = q.order_by(Post.status, Post.scheduled_at, Post.id)
+    elif status == "published":
+        q = q.order_by(Post.published_at.desc())
+    else:
+        q = q.order_by(Post.id.desc())
+    return [post_view(db, p) for p in db.scalars(q.limit(limit)).all()]
+
+
+@router.get("/api/app/posts/{pid}")
+def post_get(pid: int, user: dict = Depends(viewer), db: Session = Depends(get_db)):
+    return post_view(db, own_ch(user, db, db.get(Post, pid)))
+
+
+class PostAction(BaseModel):
+    action: str
+    caption: str = Field(default="", max_length=5000)
+    at: int = 0
+
+
+@router.post("/api/app/posts/{pid}")
+def post_action(pid: int, body: PostAction, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    p = own_ch(user, db, db.get(Post, pid))
+    a = body.action
+    if a in ("approve", "now") and p.status == "approval":
+        pipeline.approve_clip(db, p.clip_id, at_once=(a == "now"))
+        if p.tg_message:
+            tg.edit_markup(p.tg_chat, p.tg_message, None)
+    elif a == "now" and p.status in ("scheduled", "failed"):
+        p.attempts = 0
+        pipeline.schedule_post(db, p, at=now())
+    elif a == "retry" and p.status == "failed":
+        p.attempts = 0
+        pipeline.schedule_post(db, p)
+    elif a == "reschedule" and p.status in ("scheduled", "failed"):
+        pipeline.schedule_post(db, p, at=body.at if body.at > now() else 0)
+    elif a == "skip" and p.status in ("approval", "scheduled", "failed"):
+        p.status = "skipped"
+        db.commit()
+        if p.tg_message:
+            tg.edit_markup(p.tg_chat, p.tg_message, None)
+    elif a == "caption" and p.status in ("approval", "scheduled", "failed"):
+        if not body.caption.strip():
+            raise HTTPException(400, "empty caption")
+        p.caption = body.caption.strip()
+        db.commit()
+    else:
+        raise HTTPException(400, "not possible for this post now")
+    db.refresh(p)
+    return post_view(db, p)
+
+
+# ------------------------------------------------------------------ accounts
+class AccountIn(BaseModel):
+    platform: str = "tiktok"
+    method: str = "web"
+    name: str = Field(default="", max_length=120)
+    proxy: str = Field(default="", max_length=300)
+    paused: bool = False
+    options: dict = Field(default_factory=dict)
+    api_mode: str = "inbox"
+    api_privacy: str = "PUBLIC_TO_EVERYONE"
+
+
+def _apply_account(a: Account, body: AccountIn) -> None:
+    if body.platform not in ("tiktok", "youtube"):
+        raise HTTPException(400, "unknown platform")
+    if body.method not in ("web", "api") or (body.method == "api" and body.platform != "tiktok"):
+        raise HTTPException(400, "the API way exists for TikTok only")
+    if body.proxy and not browser.parse_proxy(body.proxy):
+        raise HTTPException(400, "proxy: http://user:pass@host:port")
+    a.platform, a.method, a.name, a.proxy, a.paused = (body.platform, body.method, body.name.strip(),
+                                                       body.proxy.strip(), body.paused)
+    try:
+        cap = max(0, min(50, int(body.options.get("per_day") or 0)))
+    except (TypeError, ValueError):
+        cap = 0
+    old = dict(a.options or {})
+    warm = bool(body.options.get("warmup"))
+    try:
+        reach_min = max(0, min(100000, int(body.options.get("reach_min") or safety.REACH_MIN_VIEWS)))
+    except (TypeError, ValueError):
+        reach_min = safety.REACH_MIN_VIEWS
+    a.options = {"own_brand": bool(body.options.get("own_brand")), "per_day": cap, "warmup": warm,
+                 "warmup_start": (old.get("warmup_start") if old.get("warmup") else 0) or (now() if warm else 0),
+                 "pause_on_low_reach": bool(body.options.get("pause_on_low_reach")), "reach_min": reach_min,
+                 "low_reach": bool(old.get("low_reach"))}
+    api = dict(a.api or {})
+    api["mode"] = body.api_mode if body.api_mode in ("inbox", "direct") else "inbox"
+    api["privacy"] = body.api_privacy
+    a.api = api
+
+
+@router.get("/api/app/accounts")
+def accounts(user: dict = Depends(viewer), db: Session = Depends(get_db)):
+    q = scoped(select(Account).order_by(Account.id), Account.profile_id, user)
+    return [account_view(a) for a in db.scalars(q).all()]
+
+
+@router.post("/api/app/accounts")
+def account_create(body: AccountIn, user: dict = Depends(admin), db: Session = Depends(get_db)):
+    a = Account(platform=body.platform, profile_id=new_profile_id(user, db))
+    _apply_account(a, body)
+    db.add(a)
+    db.commit()
+    core.event(db, f"Account added: {pipeline._account_label(a)}", "ok")
+    return account_view(a)
+
+
+@router.put("/api/app/accounts/{aid}")
+def account_update(aid: int, body: AccountIn, user: dict = Depends(admin), db: Session = Depends(get_db)):
+    a = own(user, db.get(Account, aid))
+    _apply_account(a, body)
+    db.commit()
+    return account_view(a)
+
+
+@router.delete("/api/app/accounts/{aid}")
+def account_delete(aid: int, user: dict = Depends(admin), db: Session = Depends(get_db)):
+    a = own(user, db.get(Account, aid))
+    browser.session_file(a.id).unlink(missing_ok=True)
+    core.event(db, f"Account removed: {pipeline._account_label(a)}", "warn")
+    db.delete(a)
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/api/app/accounts/{aid}/check")
+async def account_check(aid: int, user: dict = Depends(admin), db: Session = Depends(get_db)):
+    own(user, db.get(Account, aid))
+
+    def go():
+        from .db import SessionLocal
+        with SessionLocal() as s:
+            acc = s.get(Account, aid)
+            if acc is None:
+                return None
+            jobs.check_account(s, acc)
+            return account_view(acc)
+    res = await asyncio.to_thread(go)
+    return res or _404()
+
+
+@router.post("/api/app/accounts/{aid}/resume")
+def account_resume(aid: int, user: dict = Depends(admin), db: Session = Depends(get_db)):
+    """Lift a cool-down, a low-reach mark and a pause by hand."""
+    a = own(user, db.get(Account, aid))
+    opts = dict(a.options or {})
+    opts["low_reach"] = False
+    a.options, a.cooldown_until, a.fails, a.paused = opts, 0, 0, False
+    db.commit()
+    core.event(db, f"{pipeline._account_label(a)}: resumed by hand", "info")
+    return account_view(a)
+
+
+class CookiesIn(BaseModel):
+    text: str = Field(max_length=2_000_000)
+
+
+@router.post("/api/app/accounts/{aid}/cookies")
+def account_cookies(aid: int, body: CookiesIn, user: dict = Depends(admin), db: Session = Depends(get_db)):
+    a = own(user, db.get(Account, aid))
+    try:
+        n = browser.import_cookies(a, body.text)
+    except browser.BrowserError as e:
+        raise HTTPException(400, str(e))
+    a.status, a.status_note = "new", f"{n} cookies imported — press Check"
+    db.commit()
+    core.event(db, f"{pipeline._account_label(a)}: sign-in imported ({n} cookies)", "ok")
+    return account_view(a)
+
+
+# ------------------------------------------------------------------ farm: bulk intake + bulk profile edit
+@router.post("/api/app/accounts/import_bulk")
+async def accounts_import_bulk(file: UploadFile = File(...), platform: str = Form("tiktok"),
+                               user: dict = Depends(admin), db: Session = Depends(get_db)):
+    """Create many accounts at once from a ZIP of cookies files (one per
+    account; optional `meta.json` carries proxy, nickname, bio, avatar).
+    Also accepts a single cookies file."""
+    if platform not in ("tiktok", "youtube"):
+        raise HTTPException(400, "unknown platform")
+    data = await file.read()
+    if len(data) > 32 * 1024 * 1024:
+        raise HTTPException(400, "file is too big")
+    rows = farm.parse_bulk(data, file.filename or "")
+    if not rows:
+        raise HTTPException(400, "nothing parsed from the file")
+    report = farm.import_rows(db, rows, profile_id=new_profile_id(user, db),
+                              platform=platform)
+    core.event(db, f"Bulk import: {report['count']} accounts added, "
+               f"{len(report['errors'])} skipped", "ok" if report["count"] else "warn")
+    return report
+
+
+class BulkProfileIn(BaseModel):
+    account_ids: list[int] = Field(default_factory=list)
+    nickname: str = Field(default="", max_length=30)
+    bio: str = Field(default="", max_length=80)
+    asset_id: int | None = None       # a picture asset to use as the avatar
+    gap_min: int = Field(default=7, ge=1, le=120)
+    gap_max: int = Field(default=20, ge=1, le=240)
+
+
+@router.post("/api/app/accounts/bulk_profile")
+def accounts_bulk_profile(body: BulkProfileIn, user: dict = Depends(admin),
+                          db: Session = Depends(get_db)):
+    """Start a background worker that opens each account's browser in turn
+    and applies the asked changes. Avatar can be an uploaded asset or the
+    `pending_avatar.jpg` saved alongside the account at import time."""
+    ids: list[int] = []
+    for aid in body.account_ids:
+        a = db.get(Account, aid)
+        if a is None:
+            continue
+        own(user, a)
+        if a.platform != "tiktok":
+            continue
+        ids.append(int(a.id))
+    if not ids:
+        raise HTTPException(400, "no eligible TikTok accounts selected")
+    avatar_path = ""
+    if body.asset_id:
+        asset = db.get(Asset, int(body.asset_id))
+        if asset is None or not Path(asset.path).exists():
+            raise HTTPException(400, "asset not found")
+        own(user, asset)
+        avatar_path = str(asset.path)
+    task = farm.start_bulk_edit(ids, nickname=body.nickname, bio=body.bio,
+                                avatar_path=avatar_path,
+                                gap=(body.gap_min, body.gap_max))
+    core.event(db, f"Bulk edit started: {len(ids)} accounts", "info")
+    return farm.task_view(task)
+
+
+@router.get("/api/app/accounts/bulk_profile")
+def accounts_bulk_list(user: dict = Depends(admin)):
+    return [farm.task_view(t) for t in farm.list_tasks()]
+
+
+@router.get("/api/app/accounts/bulk_profile/{task_id}")
+def accounts_bulk_status(task_id: str, user: dict = Depends(admin)):
+    t = farm.get_task(task_id)
+    if t is None:
+        raise HTTPException(404, "task not found")
+    return farm.task_view(t)
+
+
+@router.delete("/api/app/accounts/bulk_profile/{task_id}")
+def accounts_bulk_stop(task_id: str, user: dict = Depends(admin)):
+    if not farm.stop_task(task_id):
+        raise HTTPException(404, "task not found")
+    return {"ok": True}
+
+
+class ProxyDistributeIn(BaseModel):
+    account_ids: list[int] = Field(default_factory=list)
+    text: str = Field(default="", max_length=200_000)
+    mode: str = "roundrobin"           # one_each | roundrobin | pool
+
+
+@router.post("/api/app/accounts/distribute_proxies")
+def accounts_distribute_proxies(body: ProxyDistributeIn, user: dict = Depends(admin),
+                                db: Session = Depends(get_db)):
+    """Parse a list of proxies and spread them across the chosen accounts.
+
+    mode=one_each   first proxy to the first account, second to the second…
+    mode=roundrobin cycle if there are fewer proxies than accounts
+    mode=pool       every account receives the whole list and rotates
+                    through it on network errors
+    """
+    if body.mode not in ("one_each", "roundrobin", "pool"):
+        raise HTTPException(400, "unknown mode")
+    proxies = farm.parse_proxy_list(body.text)
+    if not proxies:
+        raise HTTPException(400, "no proxies parsed")
+    ids: list[int] = []
+    for aid in body.account_ids:
+        a = db.get(Account, aid)
+        if a is None:
+            continue
+        own(user, a)
+        ids.append(int(a.id))
+    if not ids:
+        raise HTTPException(400, "no accounts selected")
+    report = farm.distribute_proxies(db, ids, proxies, mode=body.mode)
+    core.event(db, f"Proxies distributed: {report['updated']} accounts, "
+               f"mode={body.mode}", "ok")
+    return report
+
+
+@router.post("/api/app/accounts/{aid}/login")
+async def account_login(aid: int, user: dict = Depends(admin), db: Session = Depends(get_db)):
+    a = own(user, db.get(Account, aid))
+    if a.method != "web":
+        raise HTTPException(400, "this account uses the API")
+    try:
+        s = await asyncio.to_thread(browser.start_login, a)
+    except browser.BrowserError as e:
+        raise HTTPException(400, str(e))
+    return {"sid": s.id, "width": browser.LOGIN_VIEWPORT["width"], "height": browser.LOGIN_VIEWPORT["height"]}
+
+
+@router.get("/api/app/login/{sid}/frame")
+async def login_frame(sid: str, user: dict = Depends(admin)):
+    try:
+        s = browser.get_login(sid)
+        data = await asyncio.to_thread(s.call, "frame", 15)
+    except browser.BrowserError as e:
+        raise HTTPException(410, str(e))
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store",
+                                                            "X-Page-Url": s.url[:300]})
+
+
+@router.post("/api/app/login/{sid}/{cmd}")
+async def login_cmd(sid: str, cmd: str, request: Request, user: dict = Depends(admin),
+                    db: Session = Depends(get_db)):
+    if cmd not in ("tap", "drag", "scroll", "type", "key", "back", "status", "finish", "cancel", "goto"):
+        raise HTTPException(400, "unknown command")
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    try:
+        s = browser.get_login(sid)
+        res = await asyncio.to_thread(s.call, cmd, 30, **(body if isinstance(body, dict) else {}))
+    except browser.BrowserError as e:
+        raise HTTPException(400, str(e))
+    saved_now = cmd == "finish" or (cmd == "status" and isinstance(res, dict)
+                                     and res.get("auto_saved")
+                                     and not getattr(s, "_notified_save", False))
+    if saved_now:
+        a = db.get(Account, s.account_id)
+        if a is not None:
+            a.status, a.status_note = "new", "signed in — checking"
+            db.commit()
+            core.event(db, f"{pipeline._account_label(a)}: signed in from the app", "ok")
+            s._notified_save = True
+            # Background check so the handle shows up without the user
+            # doing anything else. Runs in a worker thread because
+            # jobs.check_account spins up a sync Playwright context.
+            def _check_bg(aid: int):
+                from .db import SessionLocal as SL
+                with SL() as sdb:
+                    acc = sdb.get(Account, aid)
+                    if acc is not None:
+                        try:
+                            jobs.check_account(sdb, acc)
+                        except Exception as e:  # noqa: BLE001
+                            core.log.warning("post-login check failed: %s", e)
+            threading.Thread(target=_check_bg, args=(a.id,),
+                             name=f"post-login-check-{a.id}", daemon=True).start()
+    return {"ok": True, "result": res if isinstance(res, (dict, bool)) else True}
+
+
+@router.get("/api/app/accounts/{aid}/tiktok-auth")
+def tiktok_auth(aid: int, user: dict = Depends(admin), db: Session = Depends(get_db)):
+    from .uploaders import UploadError, tiktok_api
+    a = own(user, db.get(Account, aid))
+    if a.method != "api":
+        raise HTTPException(400, "this account signs in through the browser")
+    if not env.https:
+        raise HTTPException(400, "needs an https address")
+    state = tiktok_api.new_state()
+    _oauth_states[state] = (a.id, time.time())
+    try:
+        return {"url": tiktok_api.authorize_url(state), "redirect_uri": tiktok_api.redirect_uri()}
+    except UploadError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.get("/api/tiktok/callback", response_class=HTMLResponse)
+def tiktok_callback(code: str = "", state: str = "", error: str = "", db: Session = Depends(get_db)):
+    from .uploaders import UploadError, tiktok_api
+    entry = _oauth_states.pop(state, None)
+    page = ("<!doctype html><meta name=viewport content='width=device-width'>"
+            "<body style='background:#0b0b0f;color:#eee;font:16px system-ui;padding:32px'>{}</body>")
+    if error or not entry or time.time() - entry[1] > 900:
+        return HTMLResponse(page.format("TikTok: " + (error or "link expired — start again in the app")),
+                            status_code=400)
+    a = db.get(Account, entry[0])
+    if a is None:
+        return HTMLResponse(page.format("account not found"), status_code=404)
+    try:
+        tokens = tiktok_api.exchange_code(code)
+    except UploadError as e:
+        return HTMLResponse(page.format(str(e)), status_code=400)
+    api = dict(a.api or {})
+    api.update(tokens)
+    a.api, a.status, a.status_note = api, "ok", ""
+    db.commit()
+    core.event(db, f"{pipeline._account_label(a)}: connected to the TikTok API", "ok")
+    return HTMLResponse(page.format("Готово. TikTok подключён — вернитесь в Telegram.<br>"
+                                    "Done. TikTok is connected — go back to Telegram."))
+
+
+# ------------------------------------------------------------------ presets & assets
+class PresetIn(BaseModel):
+    name: str = Field(default="", max_length=120)
+    settings: dict = Field(default_factory=dict)
+
+
+@router.get("/api/app/presets")
+def presets(user: dict = Depends(viewer), db: Session = Depends(get_db)):
+    return [{"id": p.id, "name": p.name, "settings": montage.merged(p.settings)}
+            for p in db.scalars(scoped(select(Preset).order_by(Preset.id), Preset.profile_id, user)).all()]
+
+
+@router.get("/api/app/presets/defaults")
+def preset_defaults(user: dict = Depends(viewer)):
+    from . import subtitles
+    return {"settings": montage.merged({}), "available": subtitles.available()}
+
+
+@router.post("/api/app/presets")
+def preset_create(body: PresetIn, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    p = Preset(name=body.name.strip() or "Preset", settings=montage.merged(body.settings),
+               profile_id=new_profile_id(user, db))
+    db.add(p)
+    db.commit()
+    return {"id": p.id, "name": p.name, "settings": p.settings}
+
+
+@router.put("/api/app/presets/{pid}")
+def preset_update(pid: int, body: PresetIn, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    p = own(user, db.get(Preset, pid))
+    p.name = body.name.strip() or p.name
+    p.settings = montage.merged(body.settings)
+    db.commit()
+    return {"id": p.id, "name": p.name, "settings": p.settings}
+
+
+@router.delete("/api/app/presets/{pid}")
+def preset_delete(pid: int, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    p = own(user, db.get(Preset, pid))
+    db.delete(p)
+    db.commit()
+    return {"ok": True}
+
+
+class PreviewIn(BaseModel):
+    settings: dict = Field(default_factory=dict)
+    item_id: int = 0
+    seconds: int = 12
+
+
+@router.post("/api/app/presets/preview")
+async def preset_preview(body: PreviewIn, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    """Render the settings on a test clip (or one of the channel's videos)."""
+    if not _preview_lock.acquire(blocking=False):
+        raise HTTPException(429, "a preview is already being made")
+    try:
+        assets = pipeline.assets_map(db)
+        src_item = db.get(Item, body.item_id) if body.item_id else None
+        title = src_item.title if src_item else "Проверка монтажа: заголовок ролика"
+        ident = secrets.token_hex(6)
+        work = core.media_dir("previews", f"w_{ident}")
+
+        def go():
+            if src_item and src_item.raw_path and Path(src_item.raw_path).exists():
+                src = Path(src_item.raw_path)
+            else:
+                src = montage.test_video(work / "test.mp4", min(30, max(6, body.seconds)))
+            cfg = montage.merged(body.settings)
+            cfg["parts"]["enabled"] = False if not src_item else cfg["parts"]["enabled"]
+            outs = montage.render(src, work, cfg, title=title, assets=assets, seed=1)
+            dest = core.media_dir("previews") / f"{ident}.mp4"
+            shutil.move(str(outs[0].path), dest)
+            return dest, len(outs)
+        try:
+            dest, parts = await asyncio.to_thread(go)
+        except montage.MontageError as e:
+            raise HTTPException(400, str(e))
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        for old in core.media_dir("previews").glob("*.mp4"):
+            if old.stat().st_mtime < time.time() - 3600:
+                old.unlink(missing_ok=True)
+        return {"url": sign("preview", ident, hours=2), "parts": parts}
+    finally:
+        _preview_lock.release()
+
+
+@router.get("/api/app/assets")
+def assets(user: dict = Depends(viewer), db: Session = Depends(get_db)):
+    q = scoped(select(Asset).order_by(Asset.id.desc()), Asset.profile_id, user)
+    return [asset_view(a) for a in db.scalars(q).all()]
+
+
+@router.post("/api/app/assets")
+async def asset_upload(file: UploadFile = File(...), user: dict = Depends(editor),
+                       db: Session = Depends(get_db)):
+    name = Path(file.filename or "file").name
+    ext = Path(name).suffix.lower()
+    kind = ("image" if ext in (".png", ".jpg", ".jpeg", ".webp", ".gif") else
+            "video" if ext in (".mp4", ".mov", ".webm", ".mkv") else
+            "audio" if ext in (".mp3", ".wav", ".m4a", ".ogg", ".aac") else
+            "font" if ext in (".ttf", ".otf") else "")
+    if not kind:
+        raise HTTPException(400, "PNG/JPG/WEBP, MP4/MOV/WEBM, MP3/WAV/M4A or TTF/OTF")
+    tmp = core.media_dir("assets") / f"tmp_{secrets.token_hex(6)}{ext}"
+    await _save_upload(file, tmp, 200)
+    a = Asset(name=name[:200], kind=kind, path="", size=tmp.stat().st_size, profile_id=new_profile_id(user, db))
+    db.add(a)
+    db.flush()
+    dest = core.media_dir("assets") / f"{a.id}{ext}"
+    tmp.replace(dest)
+    a.path = str(dest)
+    if kind in ("image", "video", "audio"):
+        try:
+            m = montage.probe(dest)
+            a.width, a.height, a.duration = m.width, m.height, m.duration
+        except montage.MontageError:
+            pass
+        if kind == "image" and not a.width:
+            dest.unlink(missing_ok=True)
+            db.rollback()
+            raise HTTPException(400, "cannot read the picture")
+    db.commit()
+    return asset_view(a)
+
+
+class BannerIn(BaseModel):
+    text: str = Field(default="", max_length=400)
+    bg: str = "#D4FF3A"
+    fg: str = "#0B0B0F"
+    shape: str = "pill"             # pill | card | ribbon
+    font_size: int = Field(default=72, ge=24, le=200)
+    width: int = Field(default=900, ge=200, le=1600)
+    padding: int = Field(default=44, ge=8, le=200)
+    radius: int = Field(default=48, ge=0, le=200)
+    border: str = ""
+    border_width: int = Field(default=0, ge=0, le=20)
+    shadow: bool = True
+    emoji: str = Field(default="", max_length=8)
+    max_lines: int = Field(default=3, ge=1, le=6)
+    bold: bool = True
+    name: str = Field(default="", max_length=200)
+
+
+@router.get("/api/app/assets/banner/presets")
+def banner_presets(user: dict = Depends(viewer)):
+    from . import banner_gen
+    return {"presets": banner_gen.PRESETS, "shapes": list(banner_gen.SHAPES)}
+
+
+@router.post("/api/app/assets/banner")
+def asset_banner(body: BannerIn, user: dict = Depends(editor),
+                 db: Session = Depends(get_db)):
+    """Make a PNG banner from text and record it as an Asset."""
+    from . import banner_gen
+    if body.shape not in banner_gen.SHAPES:
+        raise HTTPException(400, "unknown shape")
+    if not body.text.strip() and not body.emoji:
+        raise HTTPException(400, "text or emoji required")
+    try:
+        a = banner_gen.save_as_asset(db, body.text,
+                                     body.model_dump(exclude={"text", "name"}),
+                                     name=body.name,
+                                     profile_id=new_profile_id(user, db))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, f"banner render failed: {str(e)[:200]}") from e
+    return asset_view(a)
+
+
+@router.delete("/api/app/assets/{aid}")
+def asset_delete(aid: int, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    a = own(user, db.get(Asset, aid))
+    Path(a.path).unlink(missing_ok=True)
+    db.delete(a)
+    db.commit()
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ statistics
+@router.get("/api/app/stats")
+def stats_get(days: int = Query(7, ge=1, le=90), user: dict = Depends(viewer), db: Session = Depends(get_db)):
+    from . import stats
+    return stats.summary(db, days, auth.profile_filter(user))
+
+
+@router.post("/api/app/stats/refresh")
+async def stats_refresh(user: dict = Depends(editor)):
+    from . import stats
+
+    def go():
+        from .db import SessionLocal
+        with SessionLocal() as s:
+            for p in s.scalars(select(Post).where(Post.status == "published")).all():
+                p.stats_at = 0
+            s.commit()
+            return stats.refresh(s, limit=40, pause=0.5)
+    return {"updated": await asyncio.to_thread(go)}
+
+
+@router.post("/api/app/report")
+def report_now(user: dict = Depends(admin), db: Session = Depends(get_db)):
+    from . import stats
+    return {"sent": stats.daily_report(db, force=True)}
+
+
+@router.post("/api/app/approve-all")
+def approve_all(user: dict = Depends(editor), db: Session = Depends(get_db)):
+    q = scoped(select(Post.clip_id).join(Channel, Post.channel_id == Channel.id).where(
+        Post.status == "approval"), Channel.profile_id, user).distinct()
+    n = 0
+    for clip_id in db.scalars(q).all():
+        posts = pipeline.approve_clip(db, clip_id)
+        for p in posts:
+            if p.tg_message:
+                tg.edit_markup(p.tg_chat, p.tg_message, None)
+        n += len(posts)
+    return {"approved": n}
+
+
+# ------------------------------------------------------------------ history
+@router.get("/api/app/events")
+def events(level: str = "", channel: int = 0, before: int = 0, limit: int = Query(80, le=300),
+           user: dict = Depends(viewer), db: Session = Depends(get_db)):
+    q = select(Event).order_by(Event.id.desc()).limit(limit)
+    ids = auth.profile_filter(user)
+    if ids is not None:
+        chans = select(Channel.id).where(Channel.profile_id.in_(ids))
+        q = q.where(Event.channel_id.in_(chans)) if user.get("_allowed") is not None \
+            else q.where((Event.channel_id == 0) | Event.channel_id.in_(chans))
+    if level:
+        q = q.where(Event.level.in_(level.split(",")))
+    if channel:
+        q = q.where(Event.channel_id == channel)
+    if before:
+        q = q.where(Event.id < before)
+    return [{"id": e.id, "at": e.at, "level": e.level, "channel_id": e.channel_id, "post_id": e.post_id,
+             "text": e.text} for e in db.scalars(q).all()]
+
+
+# ------------------------------------------------------------------ settings
+EDITABLE = ("timezone", "keep_days", "max_attempts", "lang", "notify_published", "report_hour",
+            "tiktok_client_key", "tiktok_client_secret")
+
+
+@router.get("/api/app/settings")
+def settings_get(user: dict = Depends(viewer), db: Session = Depends(get_db)):
+    from . import subtitles
+    gid = tg.group_id(db, user.get("_profile") or None)
+    prof = db.get(Profile, user["_profile"]) if user.get("_profile") else None
+    group = {"id": gid, "title": "", "own": bool(prof and prof.group_id), "profile": prof.name if prof else ""}
+    if gid:
+        res = tg.call("getChat", {"chat_id": gid}, timeout=8)
+        group["title"] = (res.get("result") or {}).get("title", "") if res.get("ok") else ""
+    secret = core.get(db, "tiktok_client_secret")
+    return {
+        "values": {k: core.get(db, k) for k in EDITABLE if k != "tiktok_client_secret"},
+        "tiktok_secret_set": bool(secret), "group": group,
+        "owners": sorted(env.owner_ids), "public_url": env.public_url,
+        "tunnel": bool(env.tunnel_metrics_url), "tz_env": env.timezone,
+        "download_cookies": (env.data_dir / "download_cookies.txt").exists(),
+        "download_proxy": bool(env.download_proxy),
+        "tools": {"ffmpeg": shutil.which("ffmpeg") is not None, "ytdlp": sources.ytdlp_version(),
+                  "playwright": _has("playwright"), **subtitles.available()},
+        "disk_free_mb": pipeline.free_space_mb(), "version": updates.version(),
+        "redirect_uri": f"{env.public_url}/api/tiktok/callback",
+        "jobs": {k: v for k, v in sorted(jobs.STATE.items())},
+    }
+
+
+class SettingsIn(BaseModel):
+    values: dict = Field(default_factory=dict)
+
+
+@router.put("/api/app/settings")
+def settings_put(body: SettingsIn, user: dict = Depends(admin), db: Session = Depends(get_db)):
+    for k, v in body.values.items():
+        if k not in EDITABLE:
+            continue
+        v = str(v if v is not None else "").strip()[:500]
+        if k == "timezone" and v:
+            from zoneinfo import ZoneInfo
+            try:
+                ZoneInfo(v)
+            except Exception:  # noqa: BLE001
+                raise HTTPException(400, "unknown time zone, e.g. Europe/Moscow")
+        if k == "report_hour" and not re.fullmatch(r"-1|\d{1,2}", v or "x"):
+            raise HTTPException(400, "report hour: 0–23, or -1 for none")
+        if k in ("keep_days", "max_attempts") and not v.isdigit():
+            raise HTTPException(400, f"{k}: a number")
+        if k == "tiktok_client_secret" and not v:
+            continue                          # empty = keep the stored one
+        core.put(db, k, v)
+    return settings_get(user, db)
+
+
+@router.post("/api/app/settings/download-cookies")
+def download_cookies(body: CookiesIn, user: dict = Depends(admin)):
+    text = body.text.strip()
+    path = env.data_dir / "download_cookies.txt"
+    if not text:
+        path.unlink(missing_ok=True)
+        return {"ok": True, "set": False}
+    try:
+        cookies = browser.parse_cookies(text)
+    except browser.BrowserError as e:
+        raise HTTPException(400, str(e))
+    lines = ["# Netscape HTTP Cookie File"]
+    for c in cookies:
+        exp = int(c["expires"]) if c["expires"] and c["expires"] > 0 else 0
+        dom = c["domain"]
+        lines.append("\t".join([dom, "TRUE" if dom.startswith(".") else "FALSE", c["path"],
+                                "TRUE" if c["secure"] else "FALSE", str(exp), c["name"], c["value"]]))
+    path.write_text("\n".join(lines) + "\n")
+    path.chmod(0o600)
+    return {"ok": True, "set": True}
+
+
+@router.post("/api/app/ytdlp/update")
+async def ytdlp_update(user: dict = Depends(admin), db: Session = Depends(get_db)):
+    try:
+        version = await asyncio.to_thread(sources.update_ytdlp)
+    except sources.SourceError as e:
+        raise HTTPException(400, str(e))
+    core.event(db, f"yt-dlp updated to {version} — takes effect after a restart", "ok")
+    return {"version": version}
+
+
+@router.post("/api/app/group/disconnect")
+def group_disconnect(user: dict = Depends(owner), db: Session = Depends(get_db)):
+    prof = db.get(Profile, user["_profile"]) if user.get("_profile") else None
+    if prof is not None and prof.group_id:
+        prof.group_id, prof.errors_topic = 0, 0
+        chans = db.scalars(select(Channel).where(Channel.profile_id == prof.id)).all()
+    else:
+        core.put(db, "group_id", "0")
+        core.put(db, "errors_topic", "0")
+        own_ids = {p.id for p in db.scalars(select(Profile).where(Profile.group_id != 0)).all()}
+        chans = [c for c in db.scalars(select(Channel)).all() if c.profile_id not in own_ids]
+    for c in chans:
+        c.topic_id = 0
+    db.commit()
+    return {"ok": True}
+
+
+
+# ------------------------------------------------------------------ profiles
+class ProfileIn(BaseModel):
+    name: str = Field(default="", max_length=80)
+    color: str = Field(default="", max_length=9)
+    hashtags: str = Field(default="", max_length=500)
+
+
+@router.get("/api/app/profiles")
+def profiles_list(user: dict = Depends(viewer), db: Session = Depends(get_db)):
+    q = select(Profile).order_by(Profile.sort, Profile.id)
+    allowed = user.get("_allowed")
+    if allowed is not None:
+        q = q.where(Profile.id.in_(allowed))
+    return [profiles.view(db, p) for p in db.scalars(q).all()]
+
+
+@router.post("/api/app/profiles")
+def profile_create(body: ProfileIn, user: dict = Depends(admin), db: Session = Depends(get_db)):
+    n = profiles.count(db)
+    p = Profile(name=body.name.strip() or f"Профиль {n + 1}",
+                color=body.color if re.fullmatch(r"#[0-9a-fA-F]{6}", body.color or "")
+                else profiles.COLORS[n % len(profiles.COLORS)], hashtags=body.hashtags.strip(), sort=n)
+    db.add(p)
+    db.commit()
+    db.add(Preset(name="Основной", settings=montage.merged({}), profile_id=p.id))
+    db.commit()
+    core.event(db, f"Profile «{p.name}» created", "ok")
+    return profiles.view(db, p)
+
+
+@router.put("/api/app/profiles/{pid}")
+def profile_update(pid: int, body: ProfileIn, user: dict = Depends(admin), db: Session = Depends(get_db)):
+    p = db.get(Profile, pid) or _404()
+    if user.get("_allowed") is not None and pid not in user["_allowed"]:
+        _404()
+    renamed = p.name != body.name.strip() and body.name.strip()
+    p.name = body.name.strip() or p.name
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", body.color or ""):
+        p.color = body.color
+    p.hashtags = body.hashtags.strip()
+    db.commit()
+    if renamed:
+        for c in db.scalars(select(Channel).where(Channel.profile_id == pid)).all():
+            tg.rename_topic(db, c)
+    return profiles.view(db, p)
+
+
+@router.delete("/api/app/profiles/{pid}")
+def profile_delete(pid: int, user: dict = Depends(owner), db: Session = Depends(get_db)):
+    p = db.get(Profile, pid) or _404()
+    if profiles.count(db) < 2:
+        raise HTTPException(400, "the last profile stays")
+    busy = (db.scalar(select(func.count(Channel.id)).where(Channel.profile_id == pid)) or 0) + \
+        (db.scalar(select(func.count(Account.id)).where(Account.profile_id == pid)) or 0)
+    if busy:
+        raise HTTPException(400, "delete or move its channels and accounts first")
+    for model in (Preset, Asset):
+        for row in db.scalars(select(model).where(model.profile_id == pid)).all():
+            db.delete(row)
+    core.event(db, f"Profile «{p.name}» deleted", "warn")
+    db.delete(p)
+    db.commit()
+    return {"ok": True}
+
+
+class MoveIn(BaseModel):
+    profile_id: int
+
+
+@router.post("/api/app/{kind}/{oid}/move")
+def move_to_profile(kind: str, oid: int, body: MoveIn, user: dict = Depends(admin),
+                    db: Session = Depends(get_db)):
+    """Move a channel, an account, a preset or a file to another profile."""
+    model = {"channels": Channel, "accounts": Account, "presets": Preset, "assets": Asset}.get(kind)
+    if model is None or db.get(Profile, body.profile_id) is None:
+        _404()
+    obj = own(user, db.get(model, oid))
+    if user.get("_allowed") is not None and body.profile_id not in user["_allowed"]:
+        _404()
+    obj.profile_id = body.profile_id
+    if model is Channel:
+        old_topic = obj.topic_id
+        obj.topic_id = 0
+        db.commit()
+        if old_topic:
+            tg.ensure_topic(db, obj)
+    db.commit()
+    return {"ok": True}
+
+
+# team
+class MemberIn(BaseModel):
+    tg_id: int
+    name: str = Field(default="", max_length=120)
+    role: str = "editor"
+    profiles: list[int] = Field(default_factory=list)
+
+
+@router.get("/api/app/team")
+def team(user: dict = Depends(viewer), db: Session = Depends(get_db)):
+    return [{"tg_id": m.tg_id, "name": m.name, "role": m.role, "profiles": m.profiles or []}
+            for m in db.scalars(select(Member).order_by(Member.created_at)).all()]
+
+
+@router.post("/api/app/team")
+def team_add(body: MemberIn, user: dict = Depends(owner), db: Session = Depends(get_db)):
+    if body.role not in ("admin", "editor", "viewer"):
+        raise HTTPException(400, "role: admin, editor or viewer")
+    if body.tg_id in env.owner_ids:
+        raise HTTPException(400, "this is an owner already")
+    m = db.get(Member, body.tg_id) or Member(tg_id=body.tg_id)
+    m.name, m.role = body.name.strip(), body.role
+    m.profiles = [i for i in dict.fromkeys(body.profiles) if db.get(Profile, i)]
+    db.merge(m)
+    db.commit()
+    core.event(db, f"Team: {body.tg_id} is {body.role}", "ok")
+    return team(user, db)
+
+
+@router.delete("/api/app/team/{tg_id}")
+def team_remove(tg_id: int, user: dict = Depends(owner), db: Session = Depends(get_db)):
+    m = db.get(Member, tg_id)
+    if m:
+        db.delete(m)
+        db.commit()
+    return team(user, db)
+
+
+# updates
+@router.get("/api/app/updates")
+def updates_get(user: dict = Depends(viewer), db: Session = Depends(get_db)):
+    return updates.view(db)
+
+
+@router.post("/api/app/updates/check")
+async def updates_check(user: dict = Depends(admin)):
+    def go():
+        from .db import SessionLocal
+        with SessionLocal() as s:
+            return updates.check(s, tell=False)
+    return await asyncio.to_thread(go)
+
+
+@router.post("/api/app/updates/run")
+def updates_run(user: dict = Depends(owner), db: Session = Depends(get_db)):
+    try:
+        return updates.request(db, str(user.get("first_name") or user["id"]))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+# ------------------------------------------------------------------ helpers
+def _404():
+    raise HTTPException(404, "not found")
+
+
+def _has(module: str) -> bool:
+    try:
+        __import__(module)
+        return True
+    except ImportError:
+        return False
+
+
+async def _save_upload(file: UploadFile, dest: Path, max_mb: int) -> None:
+    size = 0
+    with open(dest, "wb") as f:
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > max_mb * 1024 * 1024:
+                f.close()
+                dest.unlink(missing_ok=True)
+                raise HTTPException(413, f"bigger than {max_mb} MB")
+            f.write(chunk)
