@@ -132,6 +132,7 @@ def channel_view(db: Session, c: Channel) -> dict:
             "since": c.since, "only_shorts": c.only_shorts, "max_duration": c.max_duration,
             "poll_minutes": c.poll_minutes, "polled_at": c.polled_at, "poll_error": c.poll_error,
             "caption_template": c.caption_template, "hashtags": c.hashtags, "strip_tags": c.strip_tags,
+            "platform_captions": (c.options or {}).get("platform_captions") or {},
             "preset_id": c.preset_id, "schedule": scheduler_view(c.schedule), "options": c.options or {},
             "targets": [a.id for a in c.targets], "topic": bool(c.topic_id),
             "topic_url": tg.topic_link(tg.group_id(db, c.profile_id), c.topic_id),
@@ -163,9 +164,13 @@ def post_view(db: Session, p: Post) -> dict:
             wait = "checking" if acc.status == "checking" else "account_check"
     return {"id": p.id, "clip_id": p.clip_id, "channel_id": p.channel_id, "account_id": p.account_id,
             "account": pipeline._account_label(acc), "platform": acc.platform if acc else "",
+            "tiktok_inbox": bool(acc and acc.platform == "tiktok" and acc.method == "api"
+                                 and (p.status == "draft" or (acc.api or {}).get("mode", "inbox") == "inbox")),
             "caption": p.caption, "status": p.status, "scheduled_at": p.scheduled_at, "wait": wait,
+            "youtube_heading": p.youtube_heading,
             "published_at": p.published_at, "attempts": p.attempts, "error": p.error,
             "needs_review": p.status == "failed" and pipeline.post_needs_review(p),
+            "checking_tiktok": pipeline.checking_tiktok(p),
             "url": p.remote_url, "title": item.title if item else "",
             "views": p.views, "likes": p.likes, "comments": p.comments,
             "part": clip.part if clip else 1, "parts": clip.parts if clip else 1,
@@ -291,6 +296,12 @@ def pause(body: PauseIn, user: dict = Depends(editor), db: Session = Depends(get
 
 
 # ------------------------------------------------------------------ channels
+class PlatformCaptions(BaseModel):
+    tiktok: str = Field(default="", max_length=3000)
+    youtube_title: str = Field(default="", max_length=3000)
+    youtube_description: str = Field(default="", max_length=3000)
+
+
 class ChannelIn(BaseModel):
     name: str = Field(default="", max_length=120)
     source_kind: str = "youtube"
@@ -307,6 +318,7 @@ class ChannelIn(BaseModel):
     preset_id: int | None = None
     schedule: dict = Field(default_factory=dict)
     options: dict = Field(default_factory=dict)
+    platform_captions: PlatformCaptions | None = None
     targets: list[int] = Field(default_factory=list)
 
 
@@ -319,8 +331,11 @@ def _apply_channel(db: Session, c: Channel, body: ChannelIn, allowed: list[int] 
         c.source_id = ""
         c.source_title = ""
     for key in ("name", "source_kind", "enabled", "approval", "only_shorts", "caption_template",
-                "hashtags", "strip_tags", "options"):
+                "hashtags", "strip_tags"):
         setattr(c, key, getattr(body, key))
+    captions = (c.options or {}).get("platform_captions") if body.platform_captions is None else {
+        key: value.strip() for key, value in body.platform_captions.model_dump().items() if value.strip()}
+    c.options = {**body.options, "platform_captions": captions or {}}
     c.source_ref = body.source_ref.strip()
     c.max_duration = max(0, body.max_duration)
     c.poll_minutes = min(1440, max(2, body.poll_minutes))
@@ -578,9 +593,28 @@ def post_get(pid: int, user: dict = Depends(viewer), db: Session = Depends(get_d
     return post_view(db, own_ch(user, db, db.get(Post, pid)))
 
 
+@router.get("/api/app/posts/{pid}/slot")
+def post_slot(pid: int, not_before: int = Query(gt=0), user: dict = Depends(editor),
+              db: Session = Depends(get_db)):
+    post = own_ch(user, db, db.get(Post, pid))
+    if post.status not in ("scheduled", "failed") or pipeline.post_needs_review(post):
+        raise HTTPException(409, "This video cannot be rescheduled now")
+    return {"at": reschedule_slot(db, post, not_before)}
+
+
+def reschedule_slot(db: Session, post: Post, not_before: int) -> int:
+    if not now() < not_before <= now() + 90 * 86400:
+        raise HTTPException(400, "Choose a future date within the next 90 days")
+    slot = pipeline.next_post_slot(db, post, not_before=not_before)
+    if not slot:
+        raise HTTPException(409, "No slot matched the account limits or video part order")
+    return slot
+
+
 class PostAction(BaseModel):
     action: str
     caption: str = Field(default="", max_length=5000)
+    youtube_heading: str | None = Field(default=None, max_length=100)
     at: int = 0
     checked_platform: bool = False
 
@@ -589,6 +623,8 @@ class PostAction(BaseModel):
 def post_action(pid: int, body: PostAction, user: dict = Depends(editor), db: Session = Depends(get_db)):
     p = own_ch(user, db, db.get(Post, pid))
     a = body.action
+    if a in ("now", "retry", "reschedule", "skip") and pipeline.checking_tiktok(p):
+        raise HTTPException(409, "ClipFlow is still checking the original TikTok upload")
     if p.status == "failed" and a in ("now", "retry", "reschedule") and pipeline.post_needs_review(p):
         if not body.checked_platform:
             raise HTTPException(409, "Check the account for the original upload before retrying")
@@ -605,7 +641,7 @@ def post_action(pid: int, body: PostAction, user: dict = Depends(editor), db: Se
         p.attempts = 0
         pipeline.schedule_post(db, p)
     elif a == "reschedule" and p.status in ("scheduled", "failed"):
-        pipeline.schedule_post(db, p, at=body.at if body.at > now() else 0)
+        pipeline.schedule_post(db, p, at=reschedule_slot(db, p, body.at) if body.at else 0)
     elif a == "skip" and p.status in ("approval", "scheduled", "failed"):
         p.status = "skipped"
         db.commit()
@@ -615,6 +651,8 @@ def post_action(pid: int, body: PostAction, user: dict = Depends(editor), db: Se
         if not body.caption.strip():
             raise HTTPException(400, "empty caption")
         p.caption = body.caption.strip()
+        if body.youtube_heading is not None and p.account and p.account.platform == "youtube":
+            p.youtube_heading = body.youtube_heading.strip()
         db.commit()
     else:
         raise HTTPException(400, "not possible for this post now")

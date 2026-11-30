@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 
 class UploadError(Exception):
@@ -34,6 +35,7 @@ class Job:
     title: str = ""               # YouTube: the title line
     options: dict = field(default_factory=dict)
     shot: Path | None = None      # where to save a screenshot on failure
+    on_tiktok_submit: Callable[[str], None] | None = None
 
 
 @dataclass

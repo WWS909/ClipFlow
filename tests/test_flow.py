@@ -148,6 +148,108 @@ def test_uncertain_upload_requires_confirmation_before_retry(client, db, sent, m
     assert result.status_code == 200 and result.json()["status"] == "scheduled"
 
 
+def test_tiktok_original_upload_survives_restart(client, db, sent, monkeypatch, tmp_path):
+    from app.db import SessionLocal
+    from app.uploaders import tiktok_api
+    channel, (account,) = make_channel(db)
+    account.method = "api"
+    clip_path = tmp_path / "short.mp4"
+    clip_path.write_bytes(b"sample")
+    item = Item(channel_id=channel.id, source_vid="one")
+    db.add(item)
+    db.flush()
+    clip = Clip(item_id=item.id, path=str(clip_path))
+    db.add(clip)
+    db.flush()
+    post = Post(channel_id=channel.id, account_id=account.id, clip_id=clip.id)
+    db.add(post)
+    db.commit()
+    submissions = []
+
+    def interrupted(acc, job):
+        submissions.append("original")
+        job.on_tiktok_submit("tiktok-original")
+        with SessionLocal() as detached:
+            assert detached.get(Post, post.id).tiktok_publish_id == "tiktok-original"
+        raise uploaders.UploadError("The connection dropped", uncertain=True)
+
+    monkeypatch.setattr(uploaders, "publish", interrupted)
+    assert not pipeline.publish_post(db, post)
+    post.status = "publishing"
+    db.commit()
+    pipeline.recover(db)
+    endpoint = f"/api/app/posts/{post.id}"
+    assert client.get(endpoint, headers=headers()).json()["checking_tiktok"]
+    assert client.post(endpoint, headers=headers(), json={
+        "action": "retry", "checked_platform": True
+    }).status_code == 409
+    calls = []
+
+    def status(acc, ident):
+        calls.append(ident)
+        return {"status": "SEND_TO_USER_INBOX"}
+
+    monkeypatch.setattr(tiktok_api, "publish_status", status)
+    pipeline.reconcile_tiktok(db)
+    assert post.status == "draft" and not post.needs_review
+    assert calls == ["tiktok-original"] and submissions == ["original"]
+
+
+def test_reschedule_chooses_slot_after_full_account_day(client, db, sent):
+    channel, (account,) = make_channel(db)
+    account.options = {"per_day": 1}
+    item = Item(channel_id=channel.id, source_vid="move")
+    db.add(item)
+    db.flush()
+    clip = Clip(item_id=item.id, path="/test")
+    db.add(clip)
+    db.flush()
+    booked = now() + 86400
+    other_item = Item(channel_id=channel.id, source_vid="booked")
+    db.add(other_item)
+    db.flush()
+    other_clip = Clip(item_id=other_item.id, path="/test")
+    db.add(other_clip)
+    db.flush()
+    post = Post(channel_id=channel.id, account_id=account.id, clip_id=clip.id, scheduled_at=now())
+    db.add_all([post, Post(channel_id=channel.id, account_id=account.id, clip_id=other_clip.id,
+                           scheduled_at=booked)])
+    db.commit()
+    endpoint = f"/api/app/posts/{post.id}"
+    next_slot = client.get(endpoint + f"/slot?not_before={booked}", headers=headers())
+    assert next_slot.status_code == 200
+    assert next_slot.json()["at"] > booked
+    moved = client.post(endpoint, headers=headers(), json={"action": "reschedule", "at": booked})
+    assert moved.status_code == 200 and moved.json()["scheduled_at"] == next_slot.json()["at"]
+
+
+def test_platform_templates_render_separate_captions_for_approval(client, db, sent, tmp_path):
+    channel, (tiktok, youtube) = make_channel(db, accounts=2)
+    youtube.platform = "youtube"
+    db.commit()
+    saved = client.put(f"/api/app/channels/{channel.id}", headers=headers(), json={
+        "name": channel.name, "source_kind": "manual", "targets": [tiktok.id, youtube.id],
+        "platform_captions": {"tiktok": "TikTok {title}", "youtube_title": "YT {title}",
+                              "youtube_description": "Description {title}"},
+    })
+    assert saved.status_code == 200
+    db.refresh(channel)
+    item = Item(channel_id=channel.id, source_vid="sample", title="My clip", status="done")
+    db.add(item)
+    db.flush()
+    path = tmp_path / "sample.mp4"
+    path.write_bytes(b"test")
+    clip = Clip(item_id=item.id, path=str(path))
+    db.add(clip)
+    db.commit()
+    posts = pipeline.make_posts(db, channel, item, [clip])
+    by_platform = {p.account.platform: (p.youtube_heading, p.caption) for p in posts}
+    assert by_platform == {"tiktok": ("", "TikTok My clip"),
+                           "youtube": ("YT My clip", "Description My clip")}
+    message = [payload for method, payload in sent if method == "sendVideo"][-1]
+    assert all(value in message["caption"] for value in ("TikTok My clip", "YT My clip", "Description My clip"))
+
+
 def test_channel_check_sends_only_to_topic_then_approved_inbox(client, db, sent, monkeypatch, sample):
     from app.uploaders import tiktok_api
     channel, (account,) = make_channel(db, approval=False)

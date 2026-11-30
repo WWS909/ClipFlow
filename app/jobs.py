@@ -84,6 +84,7 @@ def job_publish(db: Session) -> None:
     if not _locks["publish"].acquire(blocking=False):
         return
     try:
+        pipeline.reconcile_tiktok(db)
         channel_checks.send_next(db)
         if core.get(db, "paused") == "1":
             return

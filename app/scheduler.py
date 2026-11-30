@@ -53,7 +53,7 @@ def _in_windows(minute_of_day: int, windows) -> tuple[int, int] | None:
 
 def next_slot(schedule: dict | None, taken: list[int], after: int, tz: ZoneInfo,
               seed: int = 0, horizon_days: int = 60, others: list[int] | None = None,
-              others_gap: int = 0) -> int:
+              others_gap: int = 0, *, strict: bool = False) -> int:
     """The first moment >= after that fits the windows, the daily limit and
     the gap to every post already taken on this account; `others` are posts
     of other accounts on the same address, kept `others_gap` seconds apart."""
@@ -111,4 +111,4 @@ def next_slot(schedule: dict | None, taken: list[int], after: int, tz: ZoneInfo,
             if _in_windows(cmod, [(a, b)]) and gap_ok(cand) and lc.date() == local.date():
                 return cand
         return t
-    return int(after)
+    return 0 if strict else int(after)
