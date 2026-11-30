@@ -100,6 +100,64 @@ def test_setup_asks_which_profile(client, db, sent):
     assert second.group_id == -500 and second.errors_topic == 77
 
 
+def test_forum_menu_scopes_topics_and_pauses_only_its_channel(client, db, sent, tmp_path):
+    from app import core, tg
+    first = profiles.ensure_default(db)
+    other = Profile(name="Закрытый")
+    db.add(other)
+    db.flush()
+    db.add(Member(tg_id=222, role="viewer", profiles=[first.id]))
+    channel = Channel(name="Первый", source_kind="manual", profile_id=first.id, topic_id=41)
+    hidden = Channel(name="Чужой", source_kind="manual", profile_id=other.id, topic_id=42)
+    acc = Account(platform="tiktok", profile_id=first.id)
+    db.add_all([channel, hidden, acc])
+    db.flush()
+    item = Item(channel_id=channel.id, source_vid="short", status="done")
+    db.add(item)
+    db.flush()
+    path = tmp_path / "short.mp4"
+    path.write_bytes(b"x")
+    clip = Clip(item_id=item.id, path=str(path))
+    db.add(clip)
+    db.flush()
+    post = Post(channel_id=channel.id, clip_id=clip.id, account_id=acc.id, status="scheduled", scheduled_at=now() - 1)
+    db.add(post)
+    db.commit()
+    core.put(db, "group_id", "-10012345")
+    chat = {"id": -10012345, "type": "supergroup", "is_forum": True}
+    secret = {"X-Telegram-Bot-Api-Secret-Token": tg.webhook_secret()}
+
+    def click(actor, action, thread=41):
+        client.post("/api/bot/webhook", headers=secret, json={"callback_query": {
+            "id": "q", "from": {"id": actor}, "data": "fm:" + action,
+            "message": {"message_id": 10, "message_thread_id": thread, "chat": chat}}})
+
+    click(222, "topics")
+    edit = [p for method, p in sent if method == "editMessageText"][-1]
+    rows = edit["reply_markup"]["inline_keyboard"]
+    assert rows[0][0]["url"] == "https://t.me/c/12345/41"
+    assert "/42" not in str(rows)
+    click(222, "pause")
+    db.refresh(channel)
+    assert channel.enabled is True
+    queued = pipeline.due_posts(db)
+    assert queued == [post]
+    click(111, "pause")
+    assert not pipeline.publish_post(db, queued[0])
+    db.refresh(hidden)
+    assert hidden.enabled is True
+    assert pipeline.due_posts(db) == []
+    assert client.get("/api/app/posts?status=scheduled", headers=headers()).json()[0]["wait"] == "channel_paused"
+    click(111, "resume")
+    assert pipeline.due_posts(db) == [post]
+
+    r = client.get("/api/app/group", headers=headers(222))
+    assert r.status_code == 200
+    assert r.json()["groups"][0]["topics"] == [
+        {"name": f"{first.name} · {channel.name}", "url": "https://t.me/c/12345/41", "ready": True}
+    ]
+
+
 def test_duplicate_guard_and_account_cap(db, sent, tmp_path):
     src = montage.test_video(tmp_path / "s.mp4", 3)
     acc = Account(platform="tiktok", name="a", options={"per_day": 1})

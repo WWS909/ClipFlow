@@ -1,5 +1,12 @@
 # Changes
 
+## 0.3.7 — 2026-12-01
+- Run `/menu` in Telegram to open the queue, accounts and topics. Pause an individual channel from its topic.
+- The Mini App explains why queued videos are waiting and links to the connected chat and channel topics.
+- Test one YouTube Short by downloading, editing and sending it to the Telegram topic. After approval, send it to the TikTok inbox through the API. Checks also work while the publishing queue is paused.
+- Preview a montage preset on your own video from the queue.
+- Retry processing from the Errors topic. An unconfirmed upload requires checking the account before retrying.
+
 ## 0.3.6 — 2026-11-30
 - The Mini App and Telegram menu now use the ClipFlow name.
 - Fill a 9:16 frame from a landscape source and preview the crop in the preset editor.

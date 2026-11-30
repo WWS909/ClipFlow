@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import time
 
-from sqlalchemy import (JSON, Boolean, Float, ForeignKey, Integer, String, Text,
+from sqlalchemy import (JSON, BigInteger, Boolean, Float, ForeignKey, Integer, String, Text,
                         UniqueConstraint)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -183,6 +183,23 @@ class Clip(Base):
     item = relationship("Item", back_populates="clips")
 
 
+class ChannelCheck(Base):
+    """One manual end-to-end check, separate from the publication queue."""
+    __tablename__ = "channel_checks"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    channel_id: Mapped[int] = mapped_column(ForeignKey("channels.id", ondelete="CASCADE"), index=True)
+    started_by: Mapped[int] = mapped_column(BigInteger)
+    account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id", ondelete="SET NULL"),
+                                                  nullable=True, index=True)
+    url: Mapped[str] = mapped_column(String(100))
+    stage: Mapped[str] = mapped_column(String(16), default="queued", index=True)
+    error: Mapped[str] = mapped_column(String(400), default="")
+    failed_at: Mapped[str] = mapped_column(String(16), default="")
+    telegram_url: Mapped[str] = mapped_column(String(160), default="")
+    created_ms: Mapped[int] = mapped_column(BigInteger, default=lambda: time.time_ns() // 1_000_000)
+    sent_at: Mapped[int] = mapped_column(Integer, default=0)
+
+
 class Post(Base):
     __tablename__ = "posts"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -197,6 +214,7 @@ class Post(Base):
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str] = mapped_column(Text, default="")
     remote_url: Mapped[str] = mapped_column(String(500), default="")
+    needs_review: Mapped[bool] = mapped_column(Boolean, default=False)
     debug_shot: Mapped[str] = mapped_column(String(500), default="")
     views: Mapped[int] = mapped_column(Integer, default=0)
     likes: Mapped[int] = mapped_column(Integer, default=0)

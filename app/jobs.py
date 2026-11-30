@@ -13,7 +13,7 @@ import time
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import core, pipeline, tg
+from . import channel_checks, core, pipeline, tg
 from .db import SessionLocal
 from .models import Account, now
 
@@ -67,26 +67,26 @@ def job_poll(db: Session) -> None:
 
 
 def job_work(db: Session) -> None:
-    if core.get(db, "paused") == "1":
-        return
     if not _locks["work"].acquire(blocking=False):
         return
     try:
-        item = pipeline.next_item(db)
+        item = pipeline.next_item(db) if core.get(db, "paused") != "1" else None
         if item is not None:
             CURRENT["work"] = f"{item.id}"
             pipeline.process_item(db, item)
+        channel_checks.prepare_next(db)
     finally:
         CURRENT["work"] = ""
         _locks["work"].release()
 
 
 def job_publish(db: Session) -> None:
-    if core.get(db, "paused") == "1":
-        return
     if not _locks["publish"].acquire(blocking=False):
         return
     try:
+        channel_checks.send_next(db)
+        if core.get(db, "paused") == "1":
+            return
         for post in pipeline.due_posts(db):
             CURRENT["publish"] = f"{post.id}"
             pipeline.publish_post(db, post)
@@ -113,7 +113,9 @@ def check_account(db: Session, acc: Account) -> tuple[bool, str]:
         if was == "ok" and acc.status == "expired":
             tg.to_errors(db, core.t(core.lang(db), "session_expired",
                                     account=pipeline._account_label(acc)), profile_id=acc.profile_id,
-                         markup=tg.login_button(acc.id, core.t(core.lang(db), "sign_in")))
+                         markup=tg.login_button(acc.id, core.t(core.lang(db), "sign_in"),
+                                                group=bool(tg.group_id(db, acc.profile_id)),
+                                                profile_id=acc.profile_id))
     db.commit()
     return ok, note
 
@@ -126,6 +128,7 @@ def job_accounts(db: Session) -> None:
 
 def job_cleanup(db: Session) -> None:
     pipeline.cleanup(db)
+    channel_checks.cleanup(db)
 
 
 def job_updates(db: Session) -> None:

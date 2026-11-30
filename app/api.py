@@ -24,12 +24,14 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import auth, browser, core, farm, jobs, montage, pipeline, profiles, safety, scheduler, sources, tg, updates
+from . import (auth, browser, channel_checks, core, farm, jobs, montage, pipeline,
+               profiles, safety, scheduler, sources, tg, updates)
 from .config import settings as env
 from .db import get_db
-from .models import (Account, Asset, Channel, ChannelTarget, Clip, Event, Item, Member, Post, Preset,
+from .models import (Account, Asset, Channel, ChannelCheck, ChannelTarget, Clip, Event, Item, Member, Post, Preset,
                      Profile, now)
 
 router = APIRouter()
@@ -132,6 +134,8 @@ def channel_view(db: Session, c: Channel) -> dict:
             "caption_template": c.caption_template, "hashtags": c.hashtags, "strip_tags": c.strip_tags,
             "preset_id": c.preset_id, "schedule": scheduler_view(c.schedule), "options": c.options or {},
             "targets": [a.id for a in c.targets], "topic": bool(c.topic_id),
+            "topic_url": tg.topic_link(tg.group_id(db, c.profile_id), c.topic_id),
+            "group_connected": bool(tg.group_id(db, c.profile_id)),
             "queued": queued, "published": published}
 
 
@@ -146,10 +150,22 @@ def post_view(db: Session, p: Post) -> dict:
     item = db.get(Item, clip.item_id) if clip else None
     acc = p.account
     alive = bool(clip and Path(clip.path).exists())
+    wait = ""
+    if p.status == "scheduled":
+        ch = db.get(Channel, p.channel_id)
+        if ch and not ch.enabled:
+            wait = "channel_paused"
+        elif acc and acc.paused:
+            wait = "account_paused"
+        elif acc and safety.cooling(acc):
+            wait = "cooldown"
+        elif acc and acc.status in pipeline.UNAVAILABLE_ACCOUNTS:
+            wait = "checking" if acc.status == "checking" else "account_check"
     return {"id": p.id, "clip_id": p.clip_id, "channel_id": p.channel_id, "account_id": p.account_id,
             "account": pipeline._account_label(acc), "platform": acc.platform if acc else "",
-            "caption": p.caption, "status": p.status, "scheduled_at": p.scheduled_at,
+            "caption": p.caption, "status": p.status, "scheduled_at": p.scheduled_at, "wait": wait,
             "published_at": p.published_at, "attempts": p.attempts, "error": p.error,
+            "needs_review": p.status == "failed" and pipeline.post_needs_review(p),
             "url": p.remote_url, "title": item.title if item else "",
             "views": p.views, "likes": p.likes, "comments": p.comments,
             "part": clip.part if clip else 1, "parts": clip.parts if clip else 1,
@@ -186,7 +202,11 @@ def home(user: dict = Depends(viewer), db: Session = Depends(get_db)):
         return q if ids is None else q.where(Channel.profile_id.in_(ids))
     counts = dict(db.execute(scoped(select(Post.status, func.count(Post.id)).join(
         Channel, Post.channel_id == Channel.id), Channel.profile_id, user).group_by(Post.status)).all())
-    upcoming = db.scalars(posts_q(Post.status == "scheduled").order_by(Post.scheduled_at).limit(5)).all()
+    upcoming = db.scalars(posts_q(Post.status == "scheduled", Channel.enabled.is_(True),
+                                  Account.paused.is_(False), Account.cooldown_until <= now(),
+                                  Account.status.not_in(pipeline.UNAVAILABLE_ACCOUNTS))
+                          .join(Account, Post.account_id == Account.id)
+                          .order_by(Post.scheduled_at).limit(5)).all()
     recent = db.scalars(posts_q(Post.status == "published").order_by(Post.published_at.desc()).limit(5)).all()
     today = int(time.time()) - 86400
     working = None
@@ -212,7 +232,9 @@ def home(user: dict = Depends(viewer), db: Session = Depends(get_db)):
             warnings.append({"code": "low_reach", "arg": pipeline._account_label(a)})
     for label in safety.shared_addresses(list(accounts)):
         warnings.append({"code": "shared_ip", "arg": label})
-    if not tg.group_id(db, user.get("_profile") or None):
+    forum_profiles = db.scalars(scoped(select(Profile), Profile.id, user)).all()
+    connected = any(tg.group_id(db, p.id) for p in forum_profiles)
+    if not connected:
         warnings.append({"code": "no_group"})
     free = pipeline.free_space_mb()
     if free and free < 2048:
@@ -253,6 +275,7 @@ def home(user: dict = Depends(viewer), db: Session = Depends(get_db)):
         "recent": [post_view(db, p) for p in recent],
         "working": working, "publishing": bool(jobs.CURRENT.get("publish")),
         "warnings": warnings, "tz": core.tz(db).key, "now": now(),
+        "group_connected": connected,
     }
 
 
@@ -380,6 +403,106 @@ class UrlIn(BaseModel):
     url: str = Field(max_length=500)
 
 
+class ChannelCheckIn(UrlIn):
+    id: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
+class ChannelCheckApproval(BaseModel):
+    account_id: int = Field(gt=0)
+
+
+def check_view(check: ChannelCheck) -> dict:
+    return {"id": check.id, "url": check.url, "stage": check.stage, "failed_at": check.failed_at,
+            "error": check.error, "telegram_url": check.telegram_url}
+
+
+@router.get("/api/app/channels/{cid}/check")
+def get_channel_check(cid: int, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    channel = own(user, db.get(Channel, cid))
+    check = db.scalar(select(ChannelCheck).where(ChannelCheck.channel_id == cid,
+                                                ChannelCheck.started_by == int(user["id"]))
+                      .order_by(ChannelCheck.created_ms.desc(), ChannelCheck.id.desc()).limit(1))
+    allowed = user.get("_allowed")
+    targets = [{"id": a.id, "name": pipeline._account_label(a)} for a in channel.targets
+               if a.platform == "tiktok" and a.method == "api" and (a.api or {}).get("access_token")
+               and (allowed is None or a.profile_id in allowed)]
+    return {"check": check_view(check) if check else None, "targets": targets,
+            "has_group": bool(tg.group_id(db, channel.profile_id))}
+
+
+@router.post("/api/app/channels/{cid}/check", status_code=202)
+def start_channel_check(cid: int, body: ChannelCheckIn, user: dict = Depends(editor),
+                        db: Session = Depends(get_db)):
+    channel = own(user, db.get(Channel, cid))
+    actor = int(user["id"])
+    try:
+        url = channel_checks.shorts_url(body.url)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    existing = db.get(ChannelCheck, body.id)
+    if existing:
+        if (existing.channel_id, existing.started_by, existing.url) != (cid, actor, url):
+            _404()
+        return check_view(existing)
+    if not tg.group_id(db, channel.profile_id):
+        raise HTTPException(409, "Connect a Telegram group with topics first")
+    active = db.scalar(select(ChannelCheck).where(ChannelCheck.channel_id == cid,
+                                                 ChannelCheck.started_by == actor,
+                                                 ChannelCheck.stage.in_(channel_checks.ACTIVE),
+                                                 ChannelCheck.created_ms >= channel_checks.expiry_cutoff())
+                       .limit(1))
+    if active:
+        if active.url != url:
+            raise HTTPException(409, "Finish the current check before starting another")
+        return check_view(active)
+    check = ChannelCheck(id=body.id, channel_id=cid, started_by=actor, url=url)
+    db.add(check)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        check = db.get(ChannelCheck, body.id)
+        if check is None or (check.channel_id, check.started_by, check.url) != (cid, actor, url):
+            raise
+    return check_view(check)
+
+
+@router.post("/api/app/channels/{cid}/check/{check_id}/approve", status_code=202)
+def approve_channel_check(cid: int, check_id: str, body: ChannelCheckApproval,
+                          user: dict = Depends(editor), db: Session = Depends(get_db)):
+    channel = own(user, db.get(Channel, cid))
+    check = db.get(ChannelCheck, check_id)
+    if check is None or check.channel_id != cid or check.started_by != int(user["id"]):
+        _404()
+    if check.stage in ("approved", "tiktok", "done") and check.account_id == body.account_id:
+        return check_view(check)
+    if check.stage != "ready" or check.created_ms < channel_checks.expiry_cutoff():
+        raise HTTPException(409, "The sample is not waiting for approval or has expired")
+    account = own(user, db.get(Account, body.account_id))
+    problem = channel_checks.target_problem(db, channel, account)
+    if problem:
+        raise HTTPException(409, problem)
+    if not channel_checks.claim(db, check, "ready", "approved", account_id=account.id, error="", failed_at=""):
+        raise HTTPException(409, "This check already moved to the next step")
+    return check_view(check)
+
+
+@router.post("/api/app/channels/{cid}/check/{check_id}/cancel")
+def cancel_channel_check(cid: int, check_id: str, user: dict = Depends(editor),
+                         db: Session = Depends(get_db)):
+    own(user, db.get(Channel, cid))
+    check = db.get(ChannelCheck, check_id)
+    if check is None or check.channel_id != cid or check.started_by != int(user["id"]):
+        _404()
+    if check.stage == "cancelled":
+        return check_view(check)
+    if check.stage not in ("queued", "ready") or not channel_checks.claim(
+            db, check, check.stage, "cancelled", error="", failed_at=""):
+        raise HTTPException(409, "This step is already running")
+    shutil.rmtree(channel_checks.workdir(check), ignore_errors=True)
+    return check_view(check)
+
+
 @router.post("/api/app/channels/{cid}/url")
 def channel_add_url(cid: int, body: UrlIn, user: dict = Depends(editor), db: Session = Depends(get_db)):
     c = own(user, db.get(Channel, cid))
@@ -423,7 +546,8 @@ class ItemAction(BaseModel):
 def item_action(iid: int, body: ItemAction, user: dict = Depends(editor), db: Session = Depends(get_db)):
     i = own_ch(user, db, db.get(Item, iid))
     if body.action == "retry" and i.status in ("failed", "skipped", "new"):
-        i.status, i.attempts, i.retry_at, i.error = "new", 0, 0, ""
+        if not pipeline.retry_item(db, i, ("failed", "skipped", "new")):
+            raise HTTPException(409, "The video is already being processed")
     elif body.action == "skip" and i.status in ("new", "failed"):
         i.status = "skipped"
     else:
@@ -458,12 +582,18 @@ class PostAction(BaseModel):
     action: str
     caption: str = Field(default="", max_length=5000)
     at: int = 0
+    checked_platform: bool = False
 
 
 @router.post("/api/app/posts/{pid}")
 def post_action(pid: int, body: PostAction, user: dict = Depends(editor), db: Session = Depends(get_db)):
     p = own_ch(user, db, db.get(Post, pid))
     a = body.action
+    if p.status == "failed" and a in ("now", "retry", "reschedule") and pipeline.post_needs_review(p):
+        if not body.checked_platform:
+            raise HTTPException(409, "Check the account for the original upload before retrying")
+        p.needs_review = False
+        p.error = ""
     if a in ("approve", "now") and p.status == "approval":
         pipeline.approve_clip(db, p.clip_id, at_once=(a == "now"))
         if p.tg_message:
@@ -890,36 +1020,57 @@ def preset_delete(pid: int, user: dict = Depends(editor), db: Session = Depends(
 
 class PreviewIn(BaseModel):
     settings: dict = Field(default_factory=dict)
-    item_id: int = 0
+    item_id: int = Field(default=0, ge=0)
     seconds: int = 12
+
+
+@router.get("/api/app/presets/preview-sources")
+def preset_preview_sources(user: dict = Depends(editor), db: Session = Depends(get_db)):
+    q = scoped(select(Item, Channel.name).join(Channel).where(Item.raw_path != "")
+               .order_by(Item.id.desc()).limit(100), Channel.profile_id, user)
+    sources = []
+    for item, channel in db.execute(q):
+        if Path(item.raw_path).is_file():
+            sources.append({"id": item.id, "title": item.title, "channel": channel})
+            if len(sources) == 20:
+                break
+    return sources
 
 
 @router.post("/api/app/presets/preview")
 async def preset_preview(body: PreviewIn, user: dict = Depends(editor), db: Session = Depends(get_db)):
     """Render the settings on a test clip (or one of the channel's videos)."""
+    src_item = own_ch(user, db, db.get(Item, body.item_id)) if body.item_id else None
+    source = Path(src_item.raw_path) if src_item and src_item.raw_path else None
+    if src_item and (source is None or not source.is_file()):
+        raise HTTPException(404, "The source video is no longer available")
     if not _preview_lock.acquire(blocking=False):
         raise HTTPException(429, "a preview is already being made")
     try:
-        assets = pipeline.assets_map(db)
-        src_item = db.get(Item, body.item_id) if body.item_id else None
+        assets = pipeline.assets_map(db, user.get("_allowed"))
         title = src_item.title if src_item else "Проверка монтажа: заголовок ролика"
         ident = secrets.token_hex(6)
         work = core.media_dir("previews", f"w_{ident}")
+        cfg = montage.merged(body.settings)
+        if source is None:
+            cfg["parts"]["enabled"] = False
 
         def go():
-            if src_item and src_item.raw_path and Path(src_item.raw_path).exists():
-                src = Path(src_item.raw_path)
-            else:
-                src = montage.test_video(work / "test.mp4", min(30, max(6, body.seconds)),
-                                         horizontal=body.settings.get("format") == "vertical_fill")
-            cfg = montage.merged(body.settings)
-            cfg["parts"]["enabled"] = False if not src_item else cfg["parts"]["enabled"]
-            outs = montage.render(src, work, cfg, title=title, assets=assets, seed=1)
+            src = source or montage.test_video(work / "test.mp4", min(30, max(6, body.seconds)),
+                                               horizontal=cfg.get("format") == "vertical_fill")
+            transcriber = pipeline._transcriber(cfg) if source else None
+            tts = pipeline._tts(cfg)
+            if source and cfg["subtitles"].get("enabled") and transcriber is None:
+                raise montage.MontageError("faster-whisper is required to preview subtitles")
+            outs = montage.render(src, work, cfg, title=title, assets=assets, seed=body.item_id or 1,
+                                  transcriber=transcriber, tts=tts)
+            if not outs:
+                raise montage.MontageError("The preset did not produce a video")
             dest = core.media_dir("previews") / f"{ident}.mp4"
             shutil.move(str(outs[0].path), dest)
-            return dest, len(outs)
+            return len(outs)
         try:
-            dest, parts = await asyncio.to_thread(go)
+            parts = await asyncio.to_thread(go)
         except montage.MontageError as e:
             raise HTTPException(400, str(e))
         finally:
@@ -1172,15 +1323,56 @@ async def ytdlp_update(user: dict = Depends(admin), db: Session = Depends(get_db
     return {"version": version}
 
 
+@router.get("/api/app/group")
+def group_overview(user: dict = Depends(viewer), db: Session = Depends(get_db)):
+    selected = user.get("_profile") or 0
+    allowed = scoped(select(Profile).order_by(Profile.sort, Profile.id), Profile.id, user)
+    visible = db.scalars(allowed).all()
+    common = tg.group_id(db)
+    groups = {}
+    for prof in visible:
+        gid = prof.group_id or common
+        if not gid:
+            continue
+        if gid not in groups:
+            groups[gid] = {"id": gid, "title": core.get(db, f"group_title:{gid}"),
+                           "url": tg.topic_link(gid), "profiles": [], "topics": [], "tools": [],
+                           "disconnectable": (bool(prof.group_id) if selected else gid == common)}
+        group = groups[gid]
+        group["profiles"].append(prof.name)
+        errors, logs = tg.group_threads(db, prof.id)
+        for kind, thread in (("errors", errors), ("logs", logs)):
+            if thread and not any(t["thread"] == thread for t in group["tools"]):
+                group["tools"].append({"kind": kind, "thread": thread,
+                                       "url": tg.topic_link(gid, thread)})
+    q = scoped(select(Channel).order_by(Channel.name, Channel.id), Channel.profile_id, user)
+    for ch in db.scalars(q):
+        gid = tg.group_id(db, ch.profile_id)
+        if gid in groups:
+            groups[gid]["topics"].append({"name": tg.topic_name(db, ch), "ready": bool(ch.topic_id),
+                                          "url": tg.topic_link(gid, ch.topic_id)})
+    active = next(iter(groups.values()), None) if len(groups) == 1 else None
+    if active and not active["title"]:
+        result = tg.call("getChat", {"chat_id": active["id"]}, timeout=5)
+        if result.get("ok"):
+            active["title"] = (result.get("result") or {}).get("title", "")
+            if active["title"]:
+                core.put(db, f"group_title:{active['id']}", active["title"])
+    return {"groups": list(groups.values()), "bot": tg.username()}
+
+
 @router.post("/api/app/group/disconnect")
 def group_disconnect(user: dict = Depends(owner), db: Session = Depends(get_db)):
     prof = db.get(Profile, user["_profile"]) if user.get("_profile") else None
     if prof is not None and prof.group_id:
-        prof.group_id, prof.errors_topic = 0, 0
+        prof.group_id, prof.errors_topic, prof.logs_topic = 0, 0, 0
         chans = db.scalars(select(Channel).where(Channel.profile_id == prof.id)).all()
+    elif prof is not None:
+        raise HTTPException(400, "switch to All profiles to disconnect the common group")
     else:
         core.put(db, "group_id", "0")
         core.put(db, "errors_topic", "0")
+        core.put(db, "logs_topic", "0")
         own_ids = {p.id for p in db.scalars(select(Profile).where(Profile.group_id != 0)).all()}
         chans = [c for c in db.scalars(select(Channel)).all() if c.profile_id not in own_ids]
     for c in chans:

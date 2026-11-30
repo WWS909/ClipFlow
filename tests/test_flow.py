@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from app import core, montage, pipeline, sources, uploaders
-from app.models import Account, Channel, ChannelTarget, Clip, Item, Post, now
+from app import channel_checks, core, jobs, montage, pipeline, profiles, sources, uploaders
+from app.models import Account, Channel, ChannelTarget, Clip, Item, Member, Post, Profile, now
 
 from .conftest import headers
 
@@ -71,6 +71,180 @@ def test_source_error_is_recorded_once(db, sent, monkeypatch):
     pipeline.poll_channel(db, ch)
     assert ch.poll_error == "YouTube feed: HTTP 404"
     assert sum(1 for e in db.query(core.Event).all() if "source error" in e.text) == 1
+
+
+def test_telegram_can_retry_processing_once(client, db, sent, monkeypatch, tmp_path):
+    from app import tg
+    channel, _ = make_channel(db)
+    profile = profiles.ensure_default(db)
+    channel.profile_id = profile.id
+    core.put(db, "group_id", "-10012345")
+    raw = tmp_path / "source.mp4"
+    raw.write_bytes(b"sample")
+    item = Item(channel_id=channel.id, source_vid="sample", raw_path=str(raw))
+    db.add(item)
+    db.commit()
+
+    def render_fails(*args, **kwargs):
+        raise montage.MontageError("Render failed")
+
+    monkeypatch.setattr(montage, "render", render_fails)
+    pipeline.process_item(db, item)
+    message = [payload for method, payload in sent if method == "sendMessage"][-1]
+    button = message["reply_markup"]["inline_keyboard"][0][0]
+    secret = {"X-Telegram-Bot-Api-Secret-Token": tg.webhook_secret()}
+    callback = {"id": "click", "data": button["callback_data"], "from": {"id": 111},
+                "message": {"chat": {"id": -10012345, "type": "supergroup"}, "message_id": 88}}
+    for _ in range(2):
+        assert client.post("/api/bot/webhook", headers=secret, json={"callback_query": callback}).is_success
+    db.refresh(item)
+    assert (item.status, item.attempts) == ("new", 0)
+    assert sum("снова в очереди" in payload.get("text", "") for _, payload in sent) == 1
+
+
+def test_uncertain_upload_requires_confirmation_before_retry(client, db, sent, monkeypatch, tmp_path):
+    from app import tg
+    channel, (account,) = make_channel(db)
+    profile = profiles.ensure_default(db)
+    channel.profile_id = profile.id
+    core.put(db, "group_id", "-10012345")
+    core.put(db, "lang", "ru")
+    path = tmp_path / "clip.mp4"
+    path.write_bytes(b"sample")
+    item = Item(channel_id=channel.id, source_vid="sample")
+    db.add(item)
+    db.flush()
+    clip = Clip(item_id=item.id, path=str(path))
+    db.add(clip)
+    db.flush()
+    post = Post(channel_id=channel.id, account_id=account.id, clip_id=clip.id)
+    db.add(post)
+    db.commit()
+
+    def uncertain_upload(*args):
+        raise uploaders.UploadError("Lost upload confirmation", uncertain=True)
+
+    monkeypatch.setattr(uploaders, "publish", uncertain_upload)
+    monkeypatch.setattr(tg, "username", lambda: "clipflow_test_bot")
+    assert not pipeline.publish_post(db, post)
+    notify = [m for method, m in sent if method == "sendMessage"][-1]
+    assert notify["reply_markup"]["inline_keyboard"][0][0]["url"].endswith(f"?start=post_{post.id}")
+    url = f"/api/app/posts/{post.id}"
+    assert client.get(url, headers=headers()).json()["needs_review"]
+    for action in ("retry", "now", "reschedule"):
+        assert client.post(url, headers=headers(), json={"action": action}).status_code == 409
+    secret = {"X-Telegram-Bot-Api-Secret-Token": tg.webhook_secret()}
+    callback = {"id": "retry", "data": f"rt:{post.id}", "from": {"id": 111},
+                "message": {"chat": {"id": -10012345, "type": "supergroup"}, "message_id": 88}}
+    client.post("/api/bot/webhook", headers=secret, json={"callback_query": callback})
+    db.refresh(post)
+    assert post.status == "failed"
+    client.post("/api/bot/webhook", headers=secret, json={"message": {
+        "message_id": 9, "chat": {"id": 111, "type": "private"}, "from": {"id": 111},
+        "text": f"/start post_{post.id}"}})
+    button = sent[-1][1]["reply_markup"]["inline_keyboard"][0][0]
+    assert button["web_app"]["url"].endswith(f"?tab=queue&post={post.id}")
+    result = client.post(url, headers=headers(), json={"action": "retry", "checked_platform": True})
+    assert result.status_code == 200 and result.json()["status"] == "scheduled"
+
+
+def test_channel_check_sends_only_to_topic_then_approved_inbox(client, db, sent, monkeypatch, sample):
+    from app.uploaders import tiktok_api
+    channel, (account,) = make_channel(db, approval=False)
+    account.method = "api"
+    account.api = {"mode": "direct", "access_token": "test"}
+    account.options = {"per_day": 1}
+    channel.topic_id = 40
+    channel.enabled = False
+    db.commit()
+    core.put(db, "group_id", "-10012345")
+    core.put(db, "paused", "1")
+    fake_download(monkeypatch, sample)
+    sent_to_tiktok = []
+
+    def draft(acc, job, *, inbox_only=False):
+        assert acc.id == account.id and job.path.stat().st_size > 0
+        sent_to_tiktok.append(inbox_only)
+        return uploaders.Result(draft=True)
+
+    monkeypatch.setattr(tiktok_api, "publish", draft)
+    base = f"/api/app/channels/{channel.id}/check"
+    req = {"id": "a" * 32, "url": "https://www.youtube.com/shorts/AAAAAAAAAAA?feature=share"}
+    started = client.post(base, headers=headers(), json=req)
+    assert started.status_code == 202 and started.json()["stage"] == "queued"
+    assert client.post(base, headers=headers(), json=req).json()["id"] == req["id"]
+    approve = f"{base}/{req['id']}/approve"
+    assert client.post(approve, headers=headers(), json={"account_id": account.id}).status_code == 409
+    jobs.job_work(db)
+    result = client.get(base, headers=headers()).json()
+    assert result["check"]["stage"] == "ready"
+    video = next(payload for method, payload in sent if method == "sendVideo")
+    assert video["chat_id"] == -10012345 and video["message_thread_id"] == 40
+    assert result["check"]["telegram_url"].startswith("https://t.me/c/12345/40/")
+    jobs.job_publish(db)
+    assert sent_to_tiktok == []
+    for _ in range(2):
+        assert client.post(approve, headers=headers(), json={"account_id": account.id}).status_code == 202
+    jobs.job_publish(db)
+    jobs.job_publish(db)
+    assert client.get(base, headers=headers()).json()["check"]["stage"] == "done"
+    assert sent_to_tiktok == [True]
+    assert core.get(db, "paused") == "1" and channel.enabled is False
+    assert db.query(Post).count() == db.query(Item).count() == 0
+    assert pipeline.posting_limit_until(db, channel, account) > now()
+
+
+def test_channel_check_records_download_failure(client, db, sent, monkeypatch):
+    channel, _ = make_channel(db)
+    core.put(db, "group_id", "-10012345")
+    base = f"/api/app/channels/{channel.id}/check"
+    req = {"id": "b" * 32, "url": "https://host.test/shorts/AAAAAAAAAAA"}
+    assert client.post(base, headers=headers(), json=req).status_code == 400
+    req["url"] = "https://youtube.com/shorts/AAAAAAAAAAA"
+    assert client.post(base, headers=headers(), json=req).status_code == 202
+
+    def unavailable(*args):
+        raise sources.SourceError("Video unavailable")
+
+    monkeypatch.setattr(sources, "download", unavailable)
+    channel_checks.prepare_next(db)
+    check = client.get(base, headers=headers()).json()["check"]
+    assert (check["stage"], check["failed_at"], check["error"]) == ("failed", "download", "Video unavailable")
+    assert not any(method == "sendVideo" for method, _ in sent)
+
+
+def test_preset_preview_renders_selected_source_and_respects_profile_scope(client, db, tmp_path, sample):
+    primary = profiles.ensure_default(db)
+    other = Profile(name="Private")
+    db.add(other)
+    db.flush()
+    db.add(Member(tg_id=222, role="editor", profiles=[primary.id]))
+    own = Channel(name="My channel", profile_id=primary.id, source_kind="manual")
+    private = Channel(name="Other channel", profile_id=other.id, source_kind="manual")
+    db.add_all([own, private])
+    db.flush()
+    source = Item(channel_id=own.id, source_vid="my-short", title="My Short", raw_path=str(sample))
+    hidden = Item(channel_id=private.id, source_vid="other-short", title="Other Short", raw_path=str(sample))
+    deleted = Item(channel_id=own.id, source_vid="old-short", title="Old Short", raw_path=str(tmp_path / "gone.mp4"))
+    db.add_all([source, hidden, deleted])
+    db.commit()
+    h = headers(222)
+    sources = client.get("/api/app/presets/preview-sources", headers=h).json()
+    assert sources == [{"id": source.id, "title": source.title, "channel": own.name}]
+    endpoint = "/api/app/presets/preview"
+    assert client.post(endpoint, headers=h, json={"item_id": hidden.id}).status_code == 404
+    assert client.post(endpoint, headers=h, json={"item_id": deleted.id}).status_code == 404
+
+    preview = client.post(endpoint, headers=h, json={
+        "item_id": source.id, "settings": {"trim_start": 2, "format": "keep"}
+    })
+    assert preview.status_code == 200, preview.text
+    file = client.get(preview.json()["url"])
+    assert file.status_code == 200
+    result = tmp_path / "preview.mp4"
+    result.write_bytes(file.content)
+    assert montage.probe(result).duration == pytest.approx(montage.probe(sample).duration - 2, abs=.2)
+    assert db.query(Post).count() == 0
 
 
 def test_process_with_approval_and_publish(db, sent, monkeypatch, sample):

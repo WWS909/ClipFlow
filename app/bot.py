@@ -13,13 +13,13 @@ import time
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from . import auth, core, pipeline, tg
 from .config import settings as env
 from .db import SessionLocal
 from . import profiles
-from .models import Account, Channel, Clip, Post, Profile
+from .models import Account, Channel, Clip, Item, Post, Profile
 
 router = APIRouter()
 E = html.escape
@@ -28,6 +28,7 @@ _pending_files: dict[str, dict] = {}          # token -> file waiting for a chan
 _edit_prompts: dict[tuple[int, int], int] = {}  # (chat, prompt message) -> clip id
 _lock = threading.Lock()
 PENDING_TTL = 3600
+VIDEO_LINK = re.compile(r"https?://(?:www\.|m\.|vm\.)?(?:youtube\.com|youtu\.be|tiktok\.com)/\S+")
 
 
 @router.post("/api/bot/webhook")
@@ -87,52 +88,69 @@ def on_message(msg: dict) -> None:
         return
 
     if chat.get("type") in ("group", "supergroup"):
-        # Commands in the forum group — anyone whose Telegram ID has a role.
-        # Setup takes the group over; the rest manage it from inside.
         if cmd == "setup":
             setup_group(msg, role, lang)
             return
         if not role:
             return
-        if cmd == "status":
-            tg.send(chat["id"], status_text(lang),
-                    thread=msg.get("message_thread_id", 0))
+        thread = msg.get("message_thread_id", 0)
+        if cmd in ("menu", "help", "status", "list", "stats"):
+            action = {"status": "queue", "list": "accounts"}.get(cmd, "stats" if cmd == "stats" else "menu")
+            forum_menu(msg, uid, role, lang, action)
             return
         if cmd in ("pause", "resume") and auth.allowed(role, "editor"):
+            forum_menu(msg, uid, role, lang, cmd)
+            return
+        if cmd in ("login", "resumeacc") and auth.allowed(role, "admin"):
             with SessionLocal() as db:
-                core.put(db, "paused", "1" if cmd == "pause" else "0")
-                core.event(db, ("Paused" if cmd == "pause" else "Resumed")
-                           + f" from the group by {uid}", "warn")
-            tg.send(chat["id"], core.t(lang, "paused_on" if cmd == "pause" else "paused_off"),
-                    thread=msg.get("message_thread_id", 0))
+                ids = forum_profiles(db, chat["id"], uid, role)
+            if not ids:
+                tg.send(chat["id"], core.t(lang, "group_unlinked"), thread=thread)
+            elif cmd == "login":
+                on_group_login(msg, chat["id"], thread, lang, ids)
+            else:
+                on_group_resume_acc(msg, chat["id"], thread, lang, ids)
             return
-        if cmd == "list":
-            on_group_list(chat["id"], msg.get("message_thread_id", 0))
-            return
-        if cmd == "stats":
-            on_group_stats(chat["id"], msg.get("message_thread_id", 0))
-            return
-        if cmd == "login" and auth.allowed(role, "admin"):
-            on_group_login(msg, chat["id"], msg.get("message_thread_id", 0), lang)
-            return
-        if cmd == "resumeacc" and auth.allowed(role, "admin"):
-            on_group_resume_acc(msg, chat["id"], msg.get("message_thread_id", 0))
-            return
-        if cmd == "help":
-            tg.send(chat["id"], core.t(lang, "group_help"),
-                    thread=msg.get("message_thread_id", 0))
-            return
-        url = re.search(r"https?://(?:www\.|m\.|vm\.)?(?:youtube\.com|youtu\.be|tiktok\.com)/\S+",
-                        msg.get("text") or "")
-        if url and auth.allowed(role, "editor"):
-            on_link(msg, url.group(0), lang)
-            return
+        if auth.allowed(role, "editor"):
+            video = msg.get("video")
+            url = VIDEO_LINK.search(msg.get("text") or "")
+            if video or url:
+                with SessionLocal() as db:
+                    ids = forum_profiles(db, chat["id"], uid, role)
+                if ids:
+                    if video:
+                        on_video(msg, video, lang, ids)
+                    else:
+                        on_link(msg, url.group(0), lang, ids)
         return
 
     if chat.get("type") != "private":
         return
     if cmd == "start" or (not role and cmd == ""):
         if role:
+            details = re.fullmatch(r"/start(?:@\w+)?\s+post_(\d{1,10})", msg.get("text") or "")
+            if details:
+                target = int(details.group(1))
+                with SessionLocal() as db:
+                    post = db.get(Post, target)
+                    if post and channel_access(db, msg, post.channel_id, uid, role):
+                        label = core.t(lang, "open_post_details")
+                        tg.send(chat["id"], label, markup=tg.post_button(target, label))
+                        return
+                tg.send(chat["id"], core.t(lang, "no_rights"))
+                return
+            login = re.fullmatch(r"/start(?:@\w+)?\s+login_(\d+)", msg.get("text") or "")
+            if login and auth.allowed(role, "admin"):
+                with SessionLocal() as db:
+                    acc = db.get(Account, int(login.group(1)))
+                    ids = profiles.allowed_ids(db, uid, role)
+                    if acc and (ids is None or acc.profile_id in ids):
+                        text = core.t(lang, "bot_account_login", account=E(pipeline._account_label(acc)))
+                        tg.send(chat["id"], text, markup=tg.login_button(
+                            acc.id, core.t(lang, "open"), profile_id=acc.profile_id))
+                        return
+                tg.send(chat["id"], core.t(lang, "no_rights"))
+                return
             tg.send(chat["id"], core.t(lang, "start_owner"),
                     markup=tg.open_button(core.t(lang, "open")) if env.https else None)
         else:
@@ -158,7 +176,7 @@ def on_message(msg: dict) -> None:
             core.event(db, ("Paused" if cmd == "pause" else "Resumed") + f" from the bot by {uid}", "warn")
         tg.send(chat["id"], core.t(lang, "paused_on" if cmd == "pause" else "paused_off"))
         return
-    url = re.search(r"https?://(?:www\.|m\.|vm\.)?(?:youtube\.com|youtu\.be|tiktok\.com)/\S+", msg.get("text") or "")
+    url = VIDEO_LINK.search(msg.get("text") or "")
     if url and auth.allowed(role, "editor"):
         on_link(msg, url.group(0), lang)
         return
@@ -166,7 +184,7 @@ def on_message(msg: dict) -> None:
             markup=tg.open_button(core.t(lang, "open")) if env.https else None)
 
 
-def on_video(msg: dict, video: dict, lang: str) -> None:
+def on_video(msg: dict, video: dict, lang: str, ids: list[int] | None = None) -> None:
     chat_id = msg["chat"]["id"]
     size = int(video.get("file_size") or 0)
     limit = 20 if "api.telegram.org" in env.tg_api_base else 2000
@@ -174,9 +192,9 @@ def on_video(msg: dict, video: dict, lang: str) -> None:
         tg.send(chat_id, core.t(lang, "too_big", mb=limit))
         return
     with SessionLocal() as db:
-        channels = db.scalars(select(Channel).where(Channel.enabled.is_(True)).order_by(Channel.id)).all()
+        channels = input_channels(db, msg, ids)
     if not channels:
-        tg.send(chat_id, core.t(lang, "manual_no_channels"))
+        tg.send(chat_id, core.t(lang, "manual_no_channels"), thread=msg.get("message_thread_id", 0))
         return
     token = secrets.token_urlsafe(6)
     with _lock:
@@ -184,18 +202,25 @@ def on_video(msg: dict, video: dict, lang: str) -> None:
         for k in [k for k, v in _pending_files.items() if now_ - v["at"] > PENDING_TTL]:
             _pending_files.pop(k, None)
         _pending_files[token] = {"file_id": video["file_id"], "name": video.get("file_name") or "video.mp4",
-                                 "caption": msg.get("caption") or "", "at": now_, "chat": chat_id}
+                                 "caption": msg.get("caption") or "", "at": now_, "chat": chat_id,
+                                 "targets": {ch.id for ch in channels[:12]}}
     rows = [[{"text": ch.name[:40] or f"#{ch.id}", "callback_data": f"mv:{ch.id}:{token}"}]
             for ch in channels[:12]]
     tg.send(chat_id, core.t(lang, "manual_pick"), markup={"inline_keyboard": rows},
-            reply_to=msg.get("message_id", 0))
+            thread=msg.get("message_thread_id", 0), reply_to=msg.get("message_id", 0))
 
 
-def status_text(lang: str) -> str:
-    from sqlalchemy import func
+def status_text(lang: str, ids: list[int] | None = None, channel_id: int | None = None) -> str:
     with SessionLocal() as db:
-        counts = dict(db.execute(select(Post.status, func.count(Post.id)).group_by(Post.status)).all())
-        nxt = db.scalar(select(Post).where(Post.status == "scheduled").order_by(Post.scheduled_at).limit(1))
+        where = []
+        if ids is not None:
+            where.append(Channel.profile_id.in_(ids))
+        if channel_id:
+            where.append(Post.channel_id == channel_id)
+        counts = dict(db.execute(select(Post.status, func.count(Post.id)).join(Channel)
+                                 .where(*where).group_by(Post.status)).all())
+        nxt = db.scalar(select(Post).join(Channel).where(Post.status == "scheduled", *where)
+                        .order_by(Post.scheduled_at).limit(1))
         paused = core.get(db, "paused") == "1"
         when = core.fmt_time(nxt.scheduled_at, db) if nxt else "—"
     return core.t(lang, "status", approval=counts.get("approval", 0), scheduled=counts.get("scheduled", 0),
@@ -203,20 +228,21 @@ def status_text(lang: str) -> str:
         ("\n" + core.t(lang, "paused_on") if paused else "")
 
 
-def on_link(msg: dict, url: str, lang: str) -> None:
+def on_link(msg: dict, url: str, lang: str, ids: list[int] | None = None) -> None:
     chat_id = msg["chat"]["id"]
     with SessionLocal() as db:
-        channels = db.scalars(select(Channel).where(Channel.enabled.is_(True)).order_by(Channel.id)).all()
+        channels = input_channels(db, msg, ids)
     if not channels:
-        tg.send(chat_id, core.t(lang, "manual_no_channels"))
+        tg.send(chat_id, core.t(lang, "manual_no_channels"), thread=msg.get("message_thread_id", 0))
         return
     token = secrets.token_urlsafe(6)
     with _lock:
-        _pending_files[token] = {"url": url, "at": time.time(), "chat": chat_id, "name": "", "caption": ""}
+        _pending_files[token] = {"url": url, "at": time.time(), "chat": chat_id, "name": "", "caption": "",
+                                 "targets": {ch.id for ch in channels[:12]}}
     rows = [[{"text": ch.name[:40] or f"#{ch.id}", "callback_data": f"mv:{ch.id}:{token}"}]
             for ch in channels[:12]]
     tg.send(chat_id, core.t(lang, "manual_pick"), markup={"inline_keyboard": rows},
-            reply_to=msg.get("message_id", 0))
+            thread=msg.get("message_thread_id", 0), reply_to=msg.get("message_id", 0))
 
 
 def on_caption_reply(msg: dict, role: str, lang: str) -> None:
@@ -228,8 +254,16 @@ def on_caption_reply(msg: dict, role: str, lang: str) -> None:
     text = (msg.get("text") or msg.get("caption") or "").strip()
     if not text:
         return
-    clip_id = _edit_prompts.pop(key)
+    clip_id = _edit_prompts.get(key)
     with SessionLocal() as db:
+        clip = db.get(Clip, clip_id) if clip_id is not None else None
+        item = clip.item if clip else None
+        if item is None or not channel_access(db, msg, item.channel_id, msg["from"]["id"], role):
+            tg.send(chat_id, core.t(lang, "no_rights"), thread=msg.get("message_thread_id", 0))
+            return
+        with _lock:
+            if _edit_prompts.pop(key, None) is None:
+                return
         n = pipeline.set_caption(db, clip_id, text)
         post = db.scalar(select(Post).where(Post.clip_id == clip_id).limit(1))
         if post and post.tg_message and post.status == "approval":
@@ -266,7 +300,7 @@ def setup_group(msg: dict, role: str, lang: str) -> None:
                     markup={"inline_keyboard": rows})
             return
         bind_group(db, chat["id"], 0, chat.get("title", ""))
-    tg.send(chat["id"], core.t(lang, "setup_done"), thread=thread)
+    forum_menu(msg, msg["from"]["id"], role, lang, "menu", connected=True)
 
 
 def bind_group(db, chat_id: int, profile_id: int, title: str = "") -> None:
@@ -276,7 +310,7 @@ def bind_group(db, chat_id: int, profile_id: int, title: str = "") -> None:
         if prof is None:
             return
         if prof.group_id != chat_id:
-            prof.group_id, prof.errors_topic = chat_id, 0
+            prof.group_id, prof.errors_topic, prof.logs_topic = chat_id, 0, 0
             for ch in db.scalars(select(Channel).where(Channel.profile_id == profile_id)).all():
                 ch.topic_id = 0
             db.commit()
@@ -288,9 +322,12 @@ def bind_group(db, chat_id: int, profile_id: int, title: str = "") -> None:
         channels = [c for c in db.scalars(select(Channel)).all() if c.profile_id not in own]
         if old != chat_id:
             core.put(db, "errors_topic", "0")
+            core.put(db, "logs_topic", "0")
             for ch in channels:
                 ch.topic_id = 0
             db.commit()
+    if title:
+        core.put(db, f"group_title:{chat_id}", title)
     tg.errors_topic(db, profile_id or None)
     for ch in sorted(channels, key=lambda c: c.id):
         tg.ensure_topic(db, ch)
@@ -299,23 +336,23 @@ def bind_group(db, chat_id: int, profile_id: int, title: str = "") -> None:
 
 
 def on_member(update: dict) -> None:
-    chat = update.get("chat") or {}
+    chat_id = (update.get("chat") or {}).get("id")
     new = (update.get("new_chat_member") or {}).get("status")
-    if new in ("left", "kicked"):
-        with SessionLocal() as db:
-            touched = False
-            if tg.group_id(db) == chat.get("id"):
-                core.put(db, "group_id", "0")
-                core.put(db, "errors_topic", "0")
-                touched = True
-            for prof in db.scalars(select(Profile).where(Profile.group_id == chat.get("id"))).all():
-                prof.group_id, prof.errors_topic = 0, 0
-                touched = True
-            if touched:
-                for ch in db.scalars(select(Channel)).all():
-                    ch.topic_id = 0
-                db.commit()
-                core.event(db, "The bot was removed from a group — its messages go elsewhere now", "warn")
+    if not chat_id or new not in ("left", "kicked"):
+        return
+    with SessionLocal() as db:
+        ids = forum_profiles(db, chat_id, 0, "owner")
+        if tg.group_id(db) == chat_id:
+            core.put(db, "group_id", "0")
+            core.put(db, "errors_topic", "0")
+            core.put(db, "logs_topic", "0")
+        for prof in db.scalars(select(Profile).where(Profile.group_id == chat_id)):
+            prof.group_id, prof.errors_topic, prof.logs_topic = 0, 0, 0
+        for ch in db.scalars(select(Channel).where(Channel.profile_id.in_(ids))):
+            ch.topic_id = 0
+        db.commit()
+        if ids:
+            core.event(db, "The bot was removed from a group — its messages go elsewhere now", "warn")
 
 
 # ------------------------------------------------------------------ buttons
@@ -326,19 +363,20 @@ def on_callback(cq: dict) -> None:
     lang = _lang()
     msg = cq.get("message") or {}
     chat_id = (msg.get("chat") or {}).get("id", 0)
+    kind, _, rest = data.partition(":")
+    if kind == "fm" and role and rest in ("menu", "queue", "accounts", "topics", "pause", "resume"):
+        forum_menu(msg, uid, role, lang, rest, callback=cq["id"])
+        return
     if not auth.allowed(role, "editor"):
         tg.answer(cq["id"], core.t(lang, "no_rights"), alert=True)
         return
-    kind, _, rest = data.partition(":")
     if kind == "pg":
         if role != "owner":
             tg.answer(cq["id"], core.t(lang, "setup_denied"), alert=True)
             return
         with SessionLocal() as db:
             bind_group(db, chat_id, int(rest or 0), (msg.get("chat") or {}).get("title", ""))
-        tg.answer(cq["id"])
-        tg.call("editMessageText", {"chat_id": chat_id, "message_id": msg.get("message_id", 0),
-                                    "text": core.t(lang, "setup_done")})
+        forum_menu(msg, uid, role, lang, "menu", callback=cq["id"], connected=True)
         return
     if kind == "mv":
         channel_id, _, token = rest.partition(":")
@@ -350,6 +388,23 @@ def on_callback(cq: dict) -> None:
         tg.answer(cq["id"])
         return
     with SessionLocal() as db:
+        if kind == "ri":
+            item = db.get(Item, target)
+            if item is None or not channel_access(db, msg, item.channel_id, uid, role):
+                tg.answer(cq["id"], core.t(lang, "no_rights"), alert=True)
+                return
+            queued = pipeline.retry_item(db, item)
+            tg.answer(cq["id"], core.t(lang, "processing_queued") if queued else "")
+            tg.edit_markup(chat_id, msg.get("message_id", 0), None)
+            return
+        if kind in ("ap", "an", "as", "ae", "rt"):
+            post = db.get(Post, target) if kind == "rt" else None
+            clip = db.get(Clip, target) if kind != "rt" else None
+            item = clip.item if clip else None
+            channel_id = post.channel_id if post else item.channel_id if item else None
+            if not channel_access(db, msg, channel_id, uid, role):
+                tg.answer(cq["id"], core.t(lang, "no_rights"), alert=True)
+                return
         if kind in ("ap", "an"):
             posts = pipeline.approve_clip(db, target, at_once=(kind == "an"))
             if posts:
@@ -373,8 +428,9 @@ def on_callback(cq: dict) -> None:
                     _edit_prompts[(chat_id, prompt["result"]["message_id"])] = target
             tg.answer(cq["id"])
         elif kind == "rt":
-            post = db.get(Post, target)
-            if post and post.status == "failed":
+            if post and post.status == "failed" and pipeline.post_needs_review(post):
+                tg.answer(cq["id"], core.t(lang, "review_post"), alert=True)
+            elif post and post.status == "failed":
                 post.attempts = 0
                 pipeline.schedule_post(db, post, at=core.now_ts())
                 tg.answer(cq["id"], core.t(lang, "approved", when=core.fmt_time(post.scheduled_at, db)))
@@ -392,18 +448,30 @@ def _mark(msg: dict, chat_id: int, note: str) -> None:
 
 
 def take_manual(cq: dict, channel_id: int, token: str, lang: str) -> None:
-    with _lock:
-        pending = _pending_files.pop(token, None)
     msg = cq.get("message") or {}
-    if pending is None:
+    chat = msg.get("chat") or {}
+    chat_id = chat.get("id", 0)
+    uid = int(cq["from"]["id"])
+    role = auth.role_of(uid)
+    with _lock:
+        pending = _pending_files.get(token)
+    if pending is None or time.time() - pending["at"] > PENDING_TTL:
         tg.answer(cq["id"], "—")
         tg.edit_markup(msg.get("chat", {}).get("id", 0), msg.get("message_id", 0), None)
         return
-    tg.answer(cq["id"])
     with SessionLocal() as db:
         ch = db.get(Channel, channel_id)
-        if ch is None:
+        ids = (forum_profiles(db, chat_id, uid, role) if chat.get("type") in ("group", "supergroup")
+               else profiles.allowed_ids(db, uid, role))
+        if (pending["chat"] != chat_id or channel_id not in pending["targets"] or ch is None
+                or not ch.enabled or (ids is not None and ch.profile_id not in ids)):
+            tg.answer(cq["id"], core.t(lang, "no_rights"), alert=True)
             return
+        with _lock:
+            if _pending_files.pop(token, None) is None:
+                tg.answer(cq["id"], "—")
+                return
+        tg.answer(cq["id"])
         if pending.get("url"):
             pipeline.add_url(db, ch, pending["url"])
             tg.call("editMessageText", {"chat_id": pending["chat"], "message_id": msg.get("message_id", 0),
@@ -425,46 +493,133 @@ def take_manual(cq: dict, channel_id: int, token: str, lang: str) -> None:
 
 
 # ---------------------------------------------------------------- group commands
-def on_group_list(chat_id: int, thread: int) -> None:
-    """`/list` — short overview of accounts and their status."""
-    from .pipeline import _account_label
+def forum_profiles(db, chat_id: int, uid: int, role: str) -> list[int]:
+    allowed = profiles.allowed_ids(db, uid, role)
+    common = core.get_int(db, "group_id", 0)
+    return [p.id for p in db.scalars(select(Profile))
+            if chat_id and (p.group_id or common) == chat_id and (allowed is None or p.id in allowed)]
+
+
+def channel_access(db, msg: dict, channel_id: int | None, uid: int, role: str) -> bool:
+    channel = db.get(Channel, channel_id) if channel_id is not None else None
+    if channel is None:
+        return False
+    chat_id = int((msg.get("chat") or {}).get("id") or 0)
+    ids = forum_profiles(db, chat_id, uid, role) if chat_id < 0 else profiles.allowed_ids(db, uid, role)
+    return ids is None or channel.profile_id in ids
+
+
+def input_channels(db, msg: dict, ids: list[int] | None):
+    q = select(Channel).where(Channel.enabled.is_(True))
+    if ids is not None:
+        q = q.where(Channel.profile_id.in_(ids))
+    thread = int(msg.get("message_thread_id") or 0)
+    if ids is not None and thread > 1:
+        channels = db.scalars(q.where(Channel.topic_id == thread)).all()
+        return channels
+    return db.scalars(q.order_by(Channel.id).limit(12)).all()
+
+
+def forum_menu(msg: dict, uid: int, role: str, lang: str, action: str, *,
+               callback: str = "", connected: bool = False) -> None:
+    chat = msg.get("chat") or {}
+    chat_id = int(chat.get("id") or 0)
+    thread = int(msg.get("message_thread_id") or 0)
+    tr = lambda key, **kw: core.t(lang, key, **kw)
     with SessionLocal() as db:
-        rows = db.scalars(select(Account).order_by(Account.id)).all()
-    if not rows:
-        tg.send(chat_id, "— no accounts —", thread=thread)
-        return
-    lines: list[str] = []
-    for a in rows:
-        bits = [_account_label(a), a.status]
-        if a.paused:
-            bits.append("paused")
-        if a.cooldown_until and a.cooldown_until > int(time.time()):
-            mins = max(1, (a.cooldown_until - int(time.time())) // 60)
-            bits.append(f"cool {mins}m")
-        if (a.options or {}).get("low_reach"):
-            bits.append("low reach")
-        lines.append(" · ".join(bits))
-    tg.send(chat_id, "<pre>" + "\n".join(lines)[:3500] + "</pre>", thread=thread)
+        ids = forum_profiles(db, chat_id, uid, role) if chat_id < 0 else []
+        if not ids:
+            if callback:
+                tg.answer(callback, tr("no_rights"), alert=True)
+            elif chat_id:
+                tg.send(chat_id, tr("group_unlinked"), thread=thread)
+            return
+        channels = db.scalars(select(Channel).where(Channel.profile_id.in_(ids))
+                              .order_by(Channel.name, Channel.id)).all()
+        channel = next((c for c in channels if thread > 1 and c.topic_id == thread), None)
+        editor = auth.allowed(role, "editor")
+        if action in ("pause", "resume"):
+            if not editor or channel is None:
+                message = tr("forum_use_topic" if editor else "no_rights")
+                if callback:
+                    tg.answer(callback, message, alert=True)
+                else:
+                    tg.send(chat_id, message, thread=thread)
+                return
+            channel.enabled = action == "resume"
+            db.commit()
+            core.event(db, f"{channel.name}: {'resumed' if channel.enabled else 'paused'} from Telegram",
+                       "warn", channel.id)
+            action = "menu"
+
+        buttons = []
+        if action == "queue":
+            text = status_text(lang, ids, channel.id if channel else None)
+        elif action == "accounts":
+            accounts = db.scalars(select(Account).where(Account.profile_id.in_(ids))
+                                  .order_by(Account.id).limit(20)).all()
+            lines = []
+            for acc in accounts:
+                state = ("forum_paused" if acc.paused else "forum_account_cooling"
+                         if acc.cooldown_until and acc.cooldown_until > core.now_ts()
+                         else f"forum_account_{acc.status}")
+                lines.append(f"<code>#{acc.id}</code> {E(pipeline._account_label(acc)[:90])} · {tr(state)}")
+                if len(buttons) < 4 and acc.status in ("new", "expired", "error") and auth.allowed(role, "admin"):
+                    label = f"{tr('sign_in')} · {pipeline._account_label(acc)[:42]}"
+                    markup = tg.login_button(acc.id, label, group=True)
+                    if markup:
+                        buttons.extend(markup["inline_keyboard"])
+            text = "<b>" + tr("forum_accounts") + "</b>\n" + ("\n".join(lines) or tr("forum_no_accounts"))
+        elif action == "stats":
+            cutoff = core.now_ts() - 7 * 86400
+            common = (Channel.profile_id.in_(ids),)
+            posts, views = db.execute(select(func.count(Post.id), func.coalesce(func.sum(Post.views), 0))
+                                      .join(Channel).where(*common, Post.status == "published",
+                                                           Post.published_at > cutoff)).one()
+            failed = db.scalar(select(func.count(Post.id)).join(Channel).where(
+                *common, Post.status == "failed", Post.scheduled_at > cutoff))
+            text = tr("forum_days", posts=posts, views=views, failed=failed)
+        elif action == "topics":
+            added = set()
+            for pid in ids:
+                errors, logs = tg.group_threads(db, pid)
+                for topic, tid in (("topic_errors", errors), ("topic_logs", logs)):
+                    url = tg.topic_link(chat_id, tid)
+                    if url and url not in added:
+                        buttons.append([{"text": tr(topic), "url": url}])
+                        added.add(url)
+            for c in channels:
+                url = tg.topic_link(chat_id, c.topic_id)
+                if url and url not in added:
+                    buttons.append([{"text": tg.topic_name(db, c)[:60], "url": url}])
+                    added.add(url)
+            text = tr("forum_topics") if buttons else tr("forum_no_topics")
+            buttons = buttons[:20]
+        else:
+            if channel:
+                text = tr("forum_topic_menu", channel=E(channel.name[:120]),
+                          state=tr("forum_active" if channel.enabled else "forum_paused"))
+                if editor:
+                    buttons.append([{"text": tr("forum_pause" if channel.enabled else "forum_resume"),
+                                     "callback_data": "fm:pause" if channel.enabled else "fm:resume"}])
+            else:
+                text = tr("forum_menu")
+            if connected:
+                text = tr("setup_done") + "\n\n" + text
+            buttons.append([{"text": tr(f"forum_{section}"), "callback_data": f"fm:{section}"}
+                            for section in ("queue", "accounts", "topics")])
+        if action != "menu":
+            buttons.append([{"text": tr("forum_back"), "callback_data": "fm:menu"}])
+    markup = {"inline_keyboard": buttons}
+    if callback:
+        tg.answer(callback)
+        tg.call("editMessageText", {"chat_id": chat_id, "message_id": msg["message_id"],
+                                    "text": text, "parse_mode": "HTML", "reply_markup": markup})
+    else:
+        tg.send(chat_id, text, thread=thread, markup=markup)
 
 
-def on_group_stats(chat_id: int, thread: int) -> None:
-    """`/stats` — 7-day totals from the stats refresh."""
-    from sqlalchemy import func
-    with SessionLocal() as db:
-        posts = db.query(func.count(Post.id)).filter(
-            Post.status == "published",
-            Post.published_at > int(time.time()) - 7 * 86400).scalar() or 0
-        views = db.query(func.coalesce(func.sum(Post.views), 0)).filter(
-            Post.published_at > int(time.time()) - 7 * 86400).scalar() or 0
-        failed = db.query(func.count(Post.id)).filter(
-            Post.status == "failed",
-            Post.scheduled_at > int(time.time()) - 7 * 86400).scalar() or 0
-    tg.send(chat_id,
-            f"7 days:\n  published: {posts}\n  views: {views}\n  failed: {failed}",
-            thread=thread)
-
-
-def on_group_login(msg: dict, chat_id: int, thread: int, lang: str) -> None:
+def on_group_login(msg: dict, chat_id: int, thread: int, lang: str, ids: list[int]) -> None:
     """`/login <id or @handle>` — send a one-tap deeplink to the sign-in page."""
     text = (msg.get("text") or "")
     m = re.search(r"/login(?:@\w+)?\s+(\S+)", text)
@@ -473,24 +628,21 @@ def on_group_login(msg: dict, chat_id: int, thread: int, lang: str) -> None:
         return
     needle = m.group(1).lstrip("@").lower()
     with SessionLocal() as db:
-        q = select(Account)
+        q = select(Account).where(Account.profile_id.in_(ids)).order_by(Account.id)
         if needle.isdigit():
             q = q.where(Account.id == int(needle))
         else:
             q = q.where((Account.handle.ilike(f"%{needle}%")) | (Account.name.ilike(f"%{needle}%")))
         a = db.scalars(q).first()
         if a is None:
-            tg.send(chat_id, f"Account not found: {needle}", thread=thread)
+            tg.send(chat_id, core.t(lang, "forum_no_account"), thread=thread)
             return
         label = (a.handle or a.name or f"#{a.id}")
-    # Mini-app deeplink carrying the account id so the app jumps straight
-    # to its sign-in screen.
-    markup = tg.open_button(f"Sign in {label}", query=f"login={a.id}") if env.https else None
-    safe = (label or "").replace("<", "").replace(">", "")
-    tg.send(chat_id, f"Opening sign-in for <b>{safe}</b>…", thread=thread, markup=markup)
+    markup = tg.login_button(a.id, core.t(lang, "sign_in"), group=True)
+    tg.send(chat_id, core.t(lang, "forum_login", account=E(label)), thread=thread, markup=markup)
 
 
-def on_group_resume_acc(msg: dict, chat_id: int, thread: int) -> None:
+def on_group_resume_acc(msg: dict, chat_id: int, thread: int, lang: str, ids: list[int]) -> None:
     """`/resumeacc <id>` — lift cool-down / pause / low-reach marks by hand."""
     text = (msg.get("text") or "")
     m = re.search(r"/resumeacc(?:@\w+)?\s+(\d+)", text)
@@ -500,8 +652,8 @@ def on_group_resume_acc(msg: dict, chat_id: int, thread: int) -> None:
     aid = int(m.group(1))
     with SessionLocal() as db:
         a = db.get(Account, aid)
-        if a is None:
-            tg.send(chat_id, f"Account not found: {aid}", thread=thread)
+        if a is None or a.profile_id not in ids:
+            tg.send(chat_id, core.t(lang, "forum_no_account"), thread=thread)
             return
         opts = dict(a.options or {}); opts["low_reach"] = False
         a.options, a.cooldown_until, a.fails, a.paused = opts, 0, 0, False

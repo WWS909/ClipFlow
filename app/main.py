@@ -17,7 +17,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 
-from . import api, bot, core, db as dbmod, jobs, montage, pipeline, tg, updates
+from . import api, bot, channel_checks, core, db as dbmod, jobs, montage, pipeline, tg, updates
 from .config import settings as env
 
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -47,6 +47,7 @@ async def lifespan(app: FastAPI):
     try:
         seed(db)
         pipeline.recover(db)
+        channel_checks.recover(db)
         for problem in env.problems():
             core.log.warning("CONFIG: %s", problem)
         if env.tunnel_metrics_url:
