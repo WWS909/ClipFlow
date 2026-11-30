@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
-<title>ShortsRelay</title>
+<title>ClipFlow</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;800&family=Golos+Text:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -393,6 +393,7 @@ ru: {
   presets: "Монтаж", files: "Файлы", history: "История", group: "Группа Telegram", team: "Команда",
   settings: "Настройки", updates: "Обновления", new_preset: "Новый пресет",
   basics: "Основа", format_lbl: "Формат", vertical: "Вертикаль 9:16", keep: "Как есть", blur_bg: "Размытый фон для горизонтальных",
+  vertical_fill: "9:16 без полей",
   loudnorm: "Выравнивать громкость", trim_start: "Обрезать начало, сек", trim_end: "Обрезать конец, сек",
   banner: "Баннер посреди видео", banner_hint: "Кадр замирает, поверх появляется баннер, потом видео идёт дальше.",
   file: "Файл", when: "Когда", middle: "Посередине", at_second: "На секунде", random: "Случайно",
@@ -514,6 +515,7 @@ en: {
   presets: "Montage", files: "Files", history: "History", group: "Telegram group", team: "Team",
   settings: "Settings", updates: "Updates", new_preset: "New preset",
   basics: "Basics", format_lbl: "Format", vertical: "Vertical 9:16", keep: "Keep", blur_bg: "Blurred background for horizontal",
+  vertical_fill: "Fill 9:16",
   loudnorm: "Even loudness", trim_start: "Trim the start, s", trim_end: "Trim the end, s",
   banner: "Banner mid-video", banner_hint: "The picture freezes, a banner appears over it, then the video goes on.",
   file: "File", when: "When", middle: "Middle", at_second: "At second", random: "Random",
@@ -693,7 +695,7 @@ async function viewAir() {
   const rail = h.upcoming.slice(nxt ? 1 : 0).concat([]).map(p => slot(p, "")).join("");
   const recent = h.recent.map(p => slot(p, "done")).join("");
   setView(`<div class="wrap">
-    <div class="row"><div class="brand grow">ShortsRelay</div>${pchip()}
+    <div class="row"><div class="brand grow">ClipFlow</div>${pchip()}
       ${can("editor") ? `<button class="btn sm ${h.paused ? "primary" : ""}" data-act="pause">${icon(h.paused ? "play" : "pause", "s")}${h.paused ? t("resume") : t("pause")}</button>` : ""}</div>
     ${h.paused ? `<div class="notes"><div class="note">${icon("pause", "s")}<div>${t("paused_all")}</div></div></div>` : ""}
     ${warns}
@@ -1223,7 +1225,8 @@ async function presetsSheet() {
 }
 function presetSummary(s) {
   const on = [["banner", t("banner")], ["logo", t("logo")], ["end", t("end_banner")], ["intro", t("intro")], ["subtitles", t("subtitles")], ["parts", t("parts")]].filter(([k]) => s[k] && s[k].enabled).map(([, l]) => l.toLowerCase());
-  return esc((s.format === "vertical" ? "9:16" : t("keep")) + (on.length ? " · " + on.join(", ") : ""));
+  const format = {vertical: "9:16", vertical_fill: t("vertical_fill")}[s.format] || t("keep");
+  return esc(format + (on.length ? " · " + on.join(", ") : ""));
 }
 
 async function presetSheet(id, draft) {
@@ -1247,8 +1250,8 @@ async function presetSheet(id, draft) {
   const html = `<div class="wrap" id="pform" ${ro ? "inert" : ""}>
     <div class="list"><label class="field"><span class="lbl">${t("name")}</span><input id="pname" value="${esc(p.name)}" maxlength="120" placeholder="Основной"></label></div>
     <div class="section"><div class="head"><h2>${t("basics")}</h2></div><div class="list">
-      ${choice("format", t("format_lbl"), [["vertical", t("vertical")], ["keep", t("keep")]])}
-      ${tog("blur_background", t("blur_bg"))}${tog("loudnorm", t("loudnorm"))}${nfield("trim_start", t("trim_start"))}${nfield("trim_end", t("trim_end"))}</div></div>
+      ${choice("format", t("format_lbl"), [["vertical", t("vertical")], ["vertical_fill", t("vertical_fill")], ["keep", t("keep")]])}
+      <div data-vertical-background>${tog("blur_background", t("blur_bg"))}</div>${tog("loudnorm", t("loudnorm"))}${nfield("trim_start", t("trim_start"))}${nfield("trim_end", t("trim_end"))}</div></div>
     ${block("banner", t("banner"), pick("banner.asset_id", ["image", "video"]) + multi("banner.variants", ["image", "video"]) +
       choice("banner.at", t("when"), [["middle", t("middle")], ["second", t("at_second")], ["random", t("random")]]) +
       `<div data-when="second">${nfield("banner.second", t("at_second"))}</div><div data-when="random">${nfield("banner.from", t("from_s"))}${nfield("banner.to", t("to_s"))}</div>` +
@@ -1282,7 +1285,8 @@ async function presetSheet(id, draft) {
   const sh = openSheet(id ? p.name : t("new_preset"), html);
   const root = $("#pform", sh);
   const syncVis = () => { root.querySelectorAll("[data-when]").forEach(el => el.hidden = el.dataset.when !== s.banner.at);
-    root.querySelectorAll("[data-audio]").forEach(el => el.hidden = el.dataset.audio !== s.banner.audio); };
+    root.querySelectorAll("[data-audio]").forEach(el => el.hidden = el.dataset.audio !== s.banner.audio);
+    $("[data-vertical-background]", root).hidden = s.format !== "vertical"; };
   syncVis();
   root.addEventListener("input", (e) => {
     const el = e.target; const path = el.dataset.path; if (!path) return;

@@ -128,7 +128,7 @@ def safe_name(text: str, limit: int = 60) -> str:
 TEXTS = {
     "ru": {
         "open": "Открыть",
-        "start_owner": "<b>ShortsRelay</b> работает.\nКаналы, очередь и настройки — в приложении.",
+        "start_owner": "<b>ClipFlow</b> работает.\nКаналы, очередь и настройки — в приложении.",
         "start_stranger": "Доступа нет. Твой Telegram ID: <code>{id}</code> — отправь его владельцу.",
         "approve": "Опубликовать", "now": "Сейчас", "edit": "Подпись", "skip": "Пропустить",
         "retry": "Повторить",
@@ -159,7 +159,7 @@ TEXTS = {
         "setup_pick_profile": "Для какого профиля эта группа?",
         "cooldown": "<b>{account}</b> на паузе до {until}: несколько ошибок подряд или площадка просит подождать.\n<code>{error}</code>",
         "low_reach": "<b>{account}</b>: последние {n} поста почти никто не видел. Похоже на теневой бан — сделай перерыв и посмотри аккаунт вручную.",
-        "status": "<b>ShortsRelay</b>\nЖдут одобрения: {approval}\nВ плане: {scheduled} · следующая {next}\nВышло: {published} · ошибок: {failed}",
+        "status": "<b>ClipFlow</b>\nЖдут одобрения: {approval}\nВ плане: {scheduled} · следующая {next}\nВышло: {published} · ошибок: {failed}",
         "paused_on": "Всё на паузе.", "paused_off": "Работа продолжается.",
         "sign_in": "Войти",
         "group_common": "Общая — для всех остальных",
@@ -168,7 +168,7 @@ TEXTS = {
     },
     "en": {
         "open": "Open",
-        "start_owner": "<b>ShortsRelay</b> is running.\nChannels, queue and settings are in the app.",
+        "start_owner": "<b>ClipFlow</b> is running.\nChannels, queue and settings are in the app.",
         "start_stranger": "No access. Your Telegram ID: <code>{id}</code> — send it to the owner.",
         "approve": "Publish", "now": "Now", "edit": "Caption", "skip": "Skip",
         "retry": "Retry",
@@ -199,7 +199,7 @@ TEXTS = {
         "setup_pick_profile": "Which profile is this group for?",
         "cooldown": "<b>{account}</b> is paused until {until}: several failures in a row or the site asks to wait.\n<code>{error}</code>",
         "low_reach": "<b>{account}</b>: almost nobody saw the last {n} posts. Looks like a shadow ban — take a break and check the account by hand.",
-        "status": "<b>ShortsRelay</b>\nWaiting approval: {approval}\nScheduled: {scheduled} · next {next}\nPublished: {published} · failed: {failed}",
+        "status": "<b>ClipFlow</b>\nWaiting approval: {approval}\nScheduled: {scheduled} · next {next}\nPublished: {published} · failed: {failed}",
         "paused_on": "Everything is paused.", "paused_off": "Work goes on.",
         "sign_in": "Sign in",
         "group_common": "Common — for all the others",

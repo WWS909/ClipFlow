@@ -910,7 +910,8 @@ async def preset_preview(body: PreviewIn, user: dict = Depends(editor), db: Sess
             if src_item and src_item.raw_path and Path(src_item.raw_path).exists():
                 src = Path(src_item.raw_path)
             else:
-                src = montage.test_video(work / "test.mp4", min(30, max(6, body.seconds)))
+                src = montage.test_video(work / "test.mp4", min(30, max(6, body.seconds)),
+                                         horizontal=body.settings.get("format") == "vertical_fill")
             cfg = montage.merged(body.settings)
             cfg["parts"]["enabled"] = False if not src_item else cfg["parts"]["enabled"]
             outs = montage.render(src, work, cfg, title=title, assets=assets, seed=1)

@@ -51,7 +51,7 @@ FONT_CANDIDATES = [
 DEFAULTS: dict = {
     "trim_start": 0.0,
     "trim_end": 0.0,
-    "format": "vertical",            # vertical | keep
+    "format": "vertical",            # vertical | vertical_fill | keep
     "blur_background": True,
     "loudnorm": True,
     "intro": {"enabled": False, "text": "{title}", "bg": "#0B0B0F", "color": "#FFFFFF",
@@ -292,12 +292,13 @@ def normalize(src: Path, out: Path, cfg: dict) -> Media:
     args += ["-i", str(src)]
     if not m.has_audio:
         args += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
-    if cfg.get("format", "vertical") == "vertical":
-        vertical_enough = m.height / max(1, m.width) >= 1.7
-        if vertical_enough or not cfg.get("blur_background", True):
+    output_format = cfg.get("format", "vertical")
+    if output_format in ("vertical", "vertical_fill"):
+        fill_frame = output_format == "vertical_fill" or m.height / max(1, m.width) >= 1.7
+        if fill_frame or not cfg.get("blur_background", True):
             vf = (f"[0:v]scale={VW}:{VH}:force_original_aspect_ratio="
-                  f"{'increase' if vertical_enough else 'decrease'},"
-                  + (f"crop={VW}:{VH}" if vertical_enough else f"pad={VW}:{VH}:(ow-iw)/2:(oh-ih)/2:black")
+                  f"{'increase' if fill_frame else 'decrease'},"
+                  + (f"crop={VW}:{VH}" if fill_frame else f"pad={VW}:{VH}:(ow-iw)/2:(oh-ih)/2:black")
                   + f",setsar=1,fps={FPS},format=yuv420p[v]")
         else:
             vf = (f"[0:v]split[a][b];[a]scale={VW}:{VH}:force_original_aspect_ratio=increase,"

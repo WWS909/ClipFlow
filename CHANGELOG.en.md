@@ -1,6 +1,8 @@
 # Changes
 
 ## 0.3.6 — 2026-11-30
+- The Mini App and Telegram menu now use the ClipFlow name.
+- Fill a 9:16 frame from a landscape source and preview the crop in the preset editor.
 - The Mini App saves the browser session after sign-in. Cancelling preserves the previous session. Only the Telegram user who opened the sign-in window can access it.
 - The queue checks account pauses, daily limits and time between uploads before sending a post. Account verification requests pause the queue until it is resumed manually.
 - TikTok inbox drafts have their own status. Check the platform before retrying an unconfirmed submission.

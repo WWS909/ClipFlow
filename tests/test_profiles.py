@@ -181,7 +181,7 @@ def test_bot_status_and_links(client, db, sent):
     db.commit()
     msg = {"message_id": 1, "chat": {"id": 111, "type": "private"}, "from": {"id": 111}}
     client.post("/api/bot/webhook", headers=secret, json={"message": {**msg, "text": "/status"}})
-    assert "ShortsRelay" in sent[-1][1]["text"]
+    assert "ClipFlow" in sent[-1][1]["text"]
     client.post("/api/bot/webhook", headers=secret, json={"message": {
         **msg, "text": "глянь https://www.youtube.com/shorts/AAAAAAAAAAA"}})
     btn = sent[-1][1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]

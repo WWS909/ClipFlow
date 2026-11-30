@@ -62,7 +62,7 @@ async def lifespan(app: FastAPI):
         task.cancel()
 
 
-app = FastAPI(title="ShortsRelay", version=VERSION, lifespan=lifespan,
+app = FastAPI(title="ClipFlow", version=VERSION, lifespan=lifespan,
               docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(api.router)
 app.include_router(bot.router)

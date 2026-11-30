@@ -1,4 +1,4 @@
-# ShortsRelay — the service plus, depending on the server, one way in from outside.
+# ClipFlow — the service plus, depending on the server, one way in from outside.
 #
 # install.sh picks the mode and writes it to .env as COMPOSE_PROFILES:
 #
