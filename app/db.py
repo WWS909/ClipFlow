@@ -60,8 +60,9 @@ def _add_missing_columns() -> None:
                 if col.default is not None and getattr(col.default, "is_scalar", False):
                     value = col.default.arg
                     if isinstance(value, bool):
-                        value = int(value)
-                    default = f" DEFAULT {value!r}" if not isinstance(value, str) else f" DEFAULT '{value}'"
+                        default = " DEFAULT TRUE" if value else " DEFAULT FALSE"
+                    else:
+                        default = f" DEFAULT {value!r}" if not isinstance(value, str) else f" DEFAULT '{value}'"
                 conn.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {ddl}{default}'))
 
 

@@ -141,12 +141,12 @@ def publish(account, job: Job) -> Result:
         except UploadError as e:
             e.shot = e.shot or _shot(page, job)
             if submitted:
-                raise UploadError(f"{e}. Check YouTube Studio before retrying.", e.shot, retry=False) from e
+                raise UploadError(f"{e}. Check YouTube Studio before retrying.", e.shot, uncertain=True) from e
             raise
         except Exception as e:  # noqa: BLE001
             message = "YouTube submission was interrupted. Check Studio before retrying." if submitted \
                 else str(e).splitlines()[0][:300]
-            raise UploadError(message, _shot(page, job), retry=not submitted) from e
+            raise UploadError(message, _shot(page, job), uncertain=submitted) from e
         finally:
             browser.close()
 

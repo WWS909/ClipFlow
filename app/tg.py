@@ -104,10 +104,10 @@ def setup(db: Session) -> list[str]:
     done.append(f"menu button: {'ok' if res.get('ok') else res.get('description')}")
     commands = {"ru": [("start", "Открыть ClipFlow"), ("status", "Коротко: что в очереди"),
                        ("pause", "Поставить всё на паузу"), ("resume", "Продолжить"),
-                       ("setup", "Подключить эту группу (в группе)")],
+                       ("setup", "Подключить группу с темами"), ("menu", "Управление в группе")],
                 "en": [("start", "Open ClipFlow"), ("status", "In short: the queue"),
                        ("pause", "Pause everything"), ("resume", "Resume"),
-                       ("setup", "Connect this group (in a group)")]}
+                        ("setup", "Connect a group with topics"), ("menu", "Group controls")]}
     for code, cmds in commands.items():
         payload = {"commands": [{"command": c, "description": d} for c, d in cmds]}
         if code != lang:
@@ -246,6 +246,20 @@ def group_id(db: Session, profile_id: int | None = None) -> int:
         if prof is not None and prof.group_id:
             return int(prof.group_id)
     return core.get_int(db, "group_id", 0)
+
+
+def topic_link(chat_id: int, thread: int = 1) -> str:
+    chat = str(chat_id)
+    if not chat.startswith("-100") or len(chat) <= 4 or thread < 1:
+        return ""
+    return f"https://t.me/c/{chat[4:]}/{thread}"
+
+
+def group_threads(db: Session, profile_id: int | None = None) -> tuple[int, int]:
+    prof = _own_profile(db, profile_id)
+    if prof is not None:
+        return prof.errors_topic, prof.logs_topic
+    return core.get_int(db, "errors_topic", 0), core.get_int(db, "logs_topic", 0)
 
 
 def topic_name(db: Session, channel) -> str:
@@ -405,14 +419,31 @@ def to_errors(db: Session, text: str, shot: str | Path | None = None,
                 send(chat, text, errors_topic(db, profile_id), markup)
 
 
-def login_button(account_id: int, text: str = "Войти") -> dict | None:
-    """A one-tap deeplink into the mini-app's sign-in screen for an account.
-    None when there is no https public URL to open the app from."""
+def login_button(account_id: int, text: str = "Войти", *, group: bool = False,
+                 profile_id: int | None = None) -> dict | None:
+    """In groups open the bot privately before offering the Mini App."""
     if not env.https:
         return None
-    return open_button(text, query=f"login={int(account_id)}")
+    if group:
+        bot = username()
+        return {"inline_keyboard": [[{"text": text, "url": f"https://t.me/{bot}?start=login_{account_id}"}]]} if bot else None
+    query = f"login={int(account_id)}"
+    if profile_id:
+        query += f"&profile={int(profile_id)}"
+    return open_button(text, query=query)
 
 
 def to_owners(text: str, markup: dict | None = None) -> None:
     for o in sorted(env.owner_ids):
         send(o, text, markup=markup)
+
+
+def post_button(post_id: int, text: str, *, group: bool = False) -> dict | None:
+    if not env.https:
+        return None
+    if not group:
+        return open_button(text, query=f"tab=queue&post={post_id}")
+    bot = username()
+    if bot:
+        return {"inline_keyboard": [[{"text": text, "url": f"https://t.me/{bot}?start=post_{post_id}"}]]}
+    return None

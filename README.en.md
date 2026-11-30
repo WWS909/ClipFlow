@@ -32,7 +32,7 @@ gets its own topic in a group with Publish / Caption / Skip buttons.
   loudness; **a banner mid-video** (the picture freezes, a banner fades/slides/pops in,
   the video goes on); a corner logo, a closing banner, a title card with an optional
   voice; cutting into equal parts labelled "Part 1/5"; speech subtitles (optional);
-  a preview on a test video in the app.
+  previews on a sample video or on your own video from the queue.
 - **Signing in from the phone:** the server opens the site in its browser, the app
   shows the page, taps and text go back to it. Or import cookies.
 - **The official TikTok API** as an option: a draft in the TikTok inbox, or a direct
@@ -72,6 +72,18 @@ Then open the bot → Start → the **ClipFlow** button. On the server: `shortsr
 
 Group with topics: create a group, turn on Topics, add the bot as an admin allowed to
 manage topics, send `/setup` there.
+
+Run `/menu` in the group to open the queue, accounts and topic links. In a
+channel topic, this menu can pause or resume just that channel. The Mini
+App's home screen also links to the connected Telegram group and topics.
+
+### Test a channel
+
+Open a channel and choose **Test channel**. Paste the link to your YouTube Short
+to follow the download, render and delivery to the channel's Telegram topic.
+Split presets use the first part for this check. Review the video in Telegram,
+then approve sending an inbox draft to a connected TikTok API account in the
+Mini App. The check also works while the publishing queue is paused.
 
 ## Development
 

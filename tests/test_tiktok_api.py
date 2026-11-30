@@ -65,6 +65,14 @@ def test_inbox_upload(tiktok):
     assert any("/v2/post/publish/inbox/video/init/" in c[1] for c in calls)
 
 
+def test_channel_check_forces_inbox_on_direct_account(tiktok):
+    calls, clip = tiktok
+    res = tiktok_api.publish(acc(mode="direct"), Job(path=clip, caption=""), inbox_only=True)
+    assert res.draft
+    assert any(c[1] == "/v2/post/publish/inbox/video/init/" for c in calls)
+    assert all(c[1] != "/v2/post/publish/video/init/" for c in calls)
+
+
 def test_direct_post_uses_allowed_privacy_and_own_brand(tiktok):
     calls, clip = tiktok
     tiktok_api.publish(acc(mode="direct", privacy="PUBLIC_TO_EVERYONE"),

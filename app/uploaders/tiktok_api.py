@@ -154,14 +154,14 @@ def creator_info(account) -> dict:
     return _post(_access_token(account), "/v2/post/publish/creator_info/query/", {})
 
 
-def publish(account, job: Job) -> Result:
+def publish(account, job: Job, *, inbox_only: bool = False) -> Result:
     token = _access_token(account)
     size = job.path.stat().st_size
     chunk, count = chunk_plan(size)
     source = {"source": "FILE_UPLOAD", "video_size": size, "chunk_size": chunk,
               "total_chunk_count": count}
     mode = (account.api or {}).get("mode", "inbox")
-    if mode == "direct":
+    if mode == "direct" and not inbox_only:
         info = _post(token, "/v2/post/publish/creator_info/query/", {})
         options = info.get("privacy_level_options") or ["SELF_ONLY"]
         wanted = (account.api or {}).get("privacy", "PUBLIC_TO_EVERYONE")
@@ -180,7 +180,7 @@ def publish(account, job: Job) -> Result:
     try:
         _upload_file(upload_url, job.path, size, chunk, count)
     except UploadError as e:
-        raise UploadError(f"{e}. Check TikTok before retrying.", retry=False) from e
+        raise UploadError(f"{e}. Check TikTok before retrying.", uncertain=True) from e
     end = time.time() + 15 * 60
     status = ""
     while time.time() < end:
@@ -188,10 +188,13 @@ def publish(account, job: Job) -> Result:
         try:
             st = _post(token, "/v2/post/publish/status/fetch/", {"publish_id": publish_id})
         except UploadError as e:
-            raise UploadError(f"{e}. Check TikTok before retrying.", retry=False) from e
+            raise UploadError(f"{e}. Check TikTok before retrying.", uncertain=True) from e
         status = st.get("status", "")
         if status == "FAILED":
             raise UploadError("TikTok: " + str(st.get("fail_reason") or "failed"))
+        if inbox_only and status == "PUBLISH_COMPLETE":
+            raise UploadError("TikTok did not confirm an inbox draft. Check TikTok before retrying.",
+                              uncertain=True)
         if status in ("PUBLISH_COMPLETE", "SEND_TO_USER_INBOX"):
             ids = st.get("publicaly_available_post_id") or st.get("publicly_available_post_id") or []
             url = f"https://www.tiktok.com/video/{ids[0]}" if ids else ""
@@ -200,7 +203,7 @@ def publish(account, job: Job) -> Result:
             return Result(url=url, remote_id=str(ids[0]) if ids else publish_id, note=note,
                           draft=status == "SEND_TO_USER_INBOX")
     raise UploadError(f"TikTok did not confirm the upload ({status or 'no status'}). "
-                      "Check TikTok before retrying.", retry=False)
+                      "Check TikTok before retrying.", uncertain=True)
 
 
 def check(account) -> tuple[bool, str]:

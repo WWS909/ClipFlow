@@ -94,6 +94,7 @@ svg.i.s { width: 16px; height: 16px; }
         background: none; border: 0; text-align: left; position: relative; }
 .item + .item::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; height: 1px; background: var(--line); }
 button.item { cursor: pointer; transition: background-color .12s ease; }
+a.item { color: inherit; text-decoration: none; }
 button.item:active { background: var(--panel-2); }
 .item .sub { font-size: 13px; color: var(--muted); margin-top: 1px; }
 .chev { color: var(--faint); }
@@ -408,7 +409,10 @@ ru: {
   sub_missing: "На сервере не установлен faster-whisper: включи при установке (INSTALL_WHISPER=1).",
   tts_missing: "На сервере нет edge-tts — заставка будет без голоса.",
   parts: "Нарезка на части", part_len: "Длина части, сек", min_last: "Короче этого — склеить, сек",
-  label: "Надпись", label_secs: "Показывать, сек", preview: "Проверить на тестовом видео", preview_wait: "Монтирую пример…",
+  label: "Надпись", label_secs: "Показывать, сек", preview: "Собрать предпросмотр", preview_wait: "Монтирую ролик…",
+  preview_source: "Видео для предпросмотра", preview_sample: "Тестовый ролик ClipFlow",
+  preview_no_sources: "Исходники из очереди появятся здесь после загрузки или скачивания видео.",
+  preview_first_part: "Первая часть из {n}",
   choose_file: "Выбрать файл", upload: "Загрузить", no_files: "Загрузи картинку, видео или звук.",
   timezone: "Часовой пояс", keep_days: "Хранить файлы, дней", max_attempts: "Попыток публикации",
   interface_lang: "Язык", notify_published: "Сообщать о каждой публикации", tiktok_api: "TikTok API",
@@ -417,6 +421,28 @@ ru: {
   update_ytdlp: "Обновить yt-dlp", tools: "На сервере", group_none: "Группа не подключена",
   group_steps: "1. Создай группу и включи в ней «Темы».\n2. Добавь бота и сделай админом с правом «Управление темами».\n3. Напиши в группе /setup.",
   group_on: "Подключена", disconnect: "Отключить", owners: "Владельцы", members: "Участники",
+  group_open: "Открыть чат", group_topics: "Темы каналов", group_add_bot: "Добавить бота в группу",
+  group_menu_hint: "В группе напиши /menu. В теме канала через это меню можно поставить на паузу только этот канал.",
+  group_errors: "Ошибки", group_logs: "Логи", group_topic_missing: "Тема ещё не создана",
+  group_topic_hint: "Запусти /setup в группе, если темы ещё не появились.",
+  group_disconnect_check: "Отключить привязку этого чата?",
+  channel_queued: "В очереди: {n}", channel_published: "Вышло: {n}", channel_no_target: "Выбери аккаунт",
+  channel_in_chat: "Тема Telegram", channel_private: "Уведомления в личку",
+  wait_channel_paused: "Канал на паузе", wait_account_paused: "Аккаунт на паузе",
+  wait_cooldown: "Временная пауза аккаунта", wait_checking: "Проверяется вход", wait_account_check: "Нужно проверить аккаунт",
+  retry_check_hint: "Площадка могла принять ролик. Проверь публикации и входящие аккаунта перед повтором.",
+  retry_checked: "Я проверил аккаунт. Этого ролика там нет.",
+  channel_check: "Проверить связку", check_sample: "Ссылка на твой YouTube Shorts",
+  check_start: "Запустить проверку", check_again: "Проверить другой ролик",
+  check_hint: "ClipFlow соберёт пробный ролик и отправит его в тему канала. Черновик TikTok отправится после подтверждения.",
+  check_needs_group: "Сначала привяжи группу Telegram с темами, чтобы проверить доставку ролика.",
+  check_needs_account: "Для последнего шага подключи TikTok через API и выбери аккаунт в настройках канала.",
+  check_step_download: "Скачать из YouTube", check_step_montage: "Смонтировать по пресету",
+  check_step_telegram: "Доставить в тему Telegram", check_step_tiktok: "Отправить во входящие TikTok",
+  check_done: "Готово", check_wait: "Ждёт", check_running: "В процессе", check_failed: "Ошибка",
+  check_review: "Открой пробный ролик в Telegram, затем подтверди отправку черновика.",
+  check_sent: "Черновик во входящих TikTok. Публичная публикация выполняется из TikTok.",
+  check_open_video: "Посмотреть ролик в Telegram", check_approve: "Отправить черновик",
   role: "Роль", add_member: "Добавить по Telegram ID", r_admin: "Админ", r_editor: "Редактор", r_viewer: "Только смотрит",
   version: "Версия", latest: "На GitHub", check_updates: "Проверить", run_update: "Обновить",
   up_to_date: "Последняя версия", whats_new: "Что нового", no_updater: "Обновление из приложения появится после установки скриптом.",
@@ -530,7 +556,10 @@ en: {
   sub_missing: "faster-whisper is not installed on the server: turn it on at install (INSTALL_WHISPER=1).",
   tts_missing: "edge-tts is not on the server — the title card will be silent.",
   parts: "Cut into parts", part_len: "Part length, s", min_last: "Shorter tail is merged, s",
-  label: "Label", label_secs: "Show for, s", preview: "Try on a test video", preview_wait: "Rendering an example…",
+  label: "Label", label_secs: "Show for, s", preview: "Render preview", preview_wait: "Rendering video…",
+  preview_source: "Video to preview", preview_sample: "ClipFlow sample video",
+  preview_no_sources: "Queue videos will appear here after their source files have been uploaded or downloaded.",
+  preview_first_part: "First of {n} parts",
   choose_file: "Choose a file", upload: "Upload", no_files: "Upload a picture, a video or a sound.",
   timezone: "Time zone", keep_days: "Keep files, days", max_attempts: "Publishing tries",
   interface_lang: "Language", notify_published: "Tell about every post", tiktok_api: "TikTok API",
@@ -539,6 +568,28 @@ en: {
   update_ytdlp: "Update yt-dlp", tools: "On the server", group_none: "No group connected",
   group_steps: "1. Create a group and turn on Topics.\n2. Add the bot as an admin allowed to manage topics.\n3. Send /setup in the group.",
   group_on: "Connected", disconnect: "Disconnect", owners: "Owners", members: "Members",
+  group_open: "Open chat", group_topics: "Channel topics", group_add_bot: "Add bot to group",
+  group_menu_hint: "Run /menu in the group. In a channel topic, the menu lets you pause just that channel.",
+  group_errors: "Errors", group_logs: "Logs", group_topic_missing: "Topic not created yet",
+  group_topic_hint: "Run /setup in the group if topics are missing.",
+  group_disconnect_check: "Disconnect this Telegram chat?",
+  channel_queued: "In queue: {n}", channel_published: "Published: {n}", channel_no_target: "Choose an account",
+  channel_in_chat: "Telegram topic", channel_private: "Notifications in private chat",
+  wait_channel_paused: "Channel paused", wait_account_paused: "Account paused",
+  wait_cooldown: "Account temporarily paused", wait_checking: "Checking sign-in", wait_account_check: "Account needs attention",
+  retry_check_hint: "The platform may have received this video. Check the account's posts and inbox before retrying.",
+  retry_checked: "I checked the account and did not find this video.",
+  channel_check: "Test channel", check_sample: "Link to your YouTube Short",
+  check_start: "Run check", check_again: "Test another video",
+  check_hint: "ClipFlow edits a sample and sends it to the channel topic. Sending it as a TikTok draft requires approval.",
+  check_needs_group: "Connect a Telegram group with topics first so the check can deliver a video.",
+  check_needs_account: "For the last step, connect a TikTok API account and add it to this channel.",
+  check_step_download: "Download from YouTube", check_step_montage: "Render the preset",
+  check_step_telegram: "Deliver to the Telegram topic", check_step_tiktok: "Send to TikTok inbox",
+  check_done: "Done", check_wait: "Waiting", check_running: "In progress", check_failed: "Failed",
+  check_review: "Review the sample in Telegram, then approve sending the draft.",
+  check_sent: "Draft in your TikTok inbox. Publish it from TikTok if you choose.",
+  check_open_video: "Watch in Telegram", check_approve: "Send draft",
   role: "Role", add_member: "Add by Telegram ID", r_admin: "Admin", r_editor: "Editor", r_viewer: "Viewer",
   version: "Version", latest: "On GitHub", check_updates: "Check", run_update: "Update",
   up_to_date: "Latest version", whats_new: "What's new", no_updater: "Updating from the app appears after installing with the script.",
@@ -631,8 +682,9 @@ function postRow(p) {
   return `<button class="item" data-post="${p.id}">
     ${p.thumb ? `<img class="thumb" src="${esc(p.thumb)}" alt="" loading="lazy">` : `<div class="thumb"></div>`}
     <div class="grow"><div class="ellipsis">${esc(p.title || p.caption.split("\n")[0] || "—")}</div>
-      <div class="sub ellipsis">${esc(p.account)}${p.parts > 1 ? ` · ${p.part}/${p.parts}` : ""}</div></div>
-    <div style="text-align:right">${p.status === "published" && p.views ? `<span class="mono small">${num(p.views)}</span>` : statusTag(p.status)}<div class="tiny muted mono" style="margin-top:4px">${p.status === "published" ? clock(p.published_at) : p.scheduled_at ? clock(p.scheduled_at) : ""}</div></div>
+      <div class="sub ellipsis">${esc(p.account)}${p.parts > 1 ? ` · ${p.part}/${p.parts}` : ""}</div>
+      ${p.wait ? `<div class="sub danger">${t("wait_" + p.wait)}</div>` : ""}</div>
+    <div style="text-align:right">${p.status === "published" && p.views ? `<span class="mono small">${num(p.views)}</span>` : statusTag(p.status)}<div class="tiny muted mono" style="margin-top:4px">${p.status === "published" ? clock(p.published_at) : p.scheduled_at && !p.wait ? clock(p.scheduled_at) : ""}</div></div>
   </button>`;
 }
 async function loadBase(force) {
@@ -691,7 +743,8 @@ async function viewAir() {
   try { S.home = await api("/api/app/home"); TZ = S.home.tz || TZ; } catch (e) { return fail(e); }
   const h = S.home; renderTabs();
   const nxt = h.upcoming[0];
-  const warns = h.warnings.length ? `<div class="notes">${h.warnings.map(w => `<div class="note ${w.code === "no_group" ? "" : "bad"}">${icon("alert", "s")}<div>${esc(t("w_" + w.code, {arg: w.arg || ""}))}</div></div>`).join("")}</div>` : "";
+  const warnings = h.warnings.filter(w => w.code !== "no_group");
+  const warns = warnings.length ? `<div class="notes">${warnings.map(w => `<div class="note bad">${icon("alert", "s")}<div>${esc(t("w_" + w.code, {arg: w.arg || ""}))}</div></div>`).join("")}</div>` : "";
   const rail = h.upcoming.slice(nxt ? 1 : 0).concat([]).map(p => slot(p, "")).join("");
   const recent = h.recent.map(p => slot(p, "done")).join("");
   setView(`<div class="wrap">
@@ -716,6 +769,8 @@ async function viewAir() {
       <button data-q="published"><b>${h.published_today}</b><span>${t("published")}</span></button>
       <button data-q="failed"><b class="${h.counts.failed ? "danger" : ""}">${h.counts.failed}</b><span>${t("failed")}</span></button>
     </div>
+    <button class="item list" data-act="group" style="margin-top:10px">${icon("chat", "s")}
+      <div class="grow"><div>${t("group")}</div><div class="sub">${t(h.group_connected ? "group_on" : "group_none")}</div></div>${icon("chev", "chev")}</button>
     ${farmHealth(h.health, h.accounts)}
     <button class="item list" data-act="stats" style="margin-top:10px">${icon("air", "s")}<span class="grow small muted">${t("week_views")}</span><span class="mono">${num(h.views_week)}</span>${icon("chev", "chev")}</button>
     ${rail ? `<div class="section"><div class="head"><h2>${t("today_rail")}</h2></div><div class="rail">${rail}</div></div>` : ""}
@@ -768,8 +823,8 @@ async function viewChannels() {
     return `<button class="item" data-channel="${c.id}">
       <div class="grow"><div class="row" style="gap:8px">${pdot(c.profile_id)}<span class="ellipsis" style="font-weight:600">${esc(c.name)}</span>
         ${!c.enabled ? `<span class="tag">${t("pause").toLowerCase()}</span>` : ""}${c.poll_error ? `<span class="tag bad">${t("error").toLowerCase()}</span>` : ""}</div>
-        <div class="route"><span class="ellipsis" style="max-width:45%">${esc(srcLabel(c))}</span>${icon("arrow", "s")}<span class="ellipsis" style="max-width:45%">${targets.length ? esc(targets.map(accLabel).join(", ")) : "—"}</span></div>
-        <div class="tiny faint mono" style="margin-top:3px">${c.approval ? t("approval_mode").toLowerCase() + " · " : ""}${c.queued} / ${c.published}</div></div>
+        <div class="route"><span class="ellipsis" style="max-width:45%">${esc(srcLabel(c))}</span>${icon("arrow", "s")}<span class="ellipsis ${targets.length ? "" : "danger"}" style="max-width:45%">${targets.length ? esc(targets.map(accLabel).join(", ")) : t("channel_no_target")}</span></div>
+        <div class="sub">${t("channel_queued", {n: c.queued})} · ${t("channel_published", {n: c.published})}${c.topic ? ` · ${t("channel_in_chat")}` : ""}</div></div>
       ${icon("chev", "chev")}</button>`;
   }).join("");
   setView(`<div class="wrap">
@@ -795,8 +850,13 @@ async function channelSheet(id) {
   const sinceDate = c.since ? new Date(c.since * 1000).toISOString().slice(0, 10) : "";
   const accs = S.accounts.filter(a => !c.profile_id || a.profile_id === c.profile_id || c.targets.includes(a.id)).map(a => `<label class="check"><input type="checkbox" name="target" value="${a.id}" ${c.targets.includes(a.id) ? "checked" : ""}><span class="box">${icon("check", "s")}</span><div class="grow"><div>${esc(accLabel(a))}</div><div class="sub">${t("st_" + a.status)}</div></div></label>`).join("");
   const html = `
+  ${id ? `<div class="wrap" style="padding-bottom:0"><div class="list">
+    ${c.topic_url ? `<a class="item" data-tg-link href="${esc(c.topic_url)}">${icon("chat", "s")}<span class="grow">${t("channel_in_chat")}</span>${icon("chev", "chev")}</a>`
+    : `<button class="item" data-act="group">${icon("chat", "s")}<span class="grow">${t(c.group_connected ? "group_topic_missing" : "channel_private")}</span>${icon("chev", "chev")}</button>`}
+    ${!ro ? `<button class="item" data-act="channel-check" data-id="${id}">${icon("check", "s")}<span class="grow">${t("channel_check")}</span>${icon("chev", "chev")}</button>` : ""}
+  </div></div>` : ""}
   <form class="wrap" id="chform" ${ro ? "inert" : ""}>
-    <div class="list">${inp("name", t("name"), c.name, 'maxlength="120" placeholder="Мой канал"')}${sw("enabled", c.enabled, t("enabled"), t("topic_hint"))}</div>
+    <div class="list">${inp("name", t("name"), c.name, 'maxlength="120" placeholder="Мой канал"')}${sw("enabled", c.enabled, t("enabled"))}</div>
     <div class="section"><div class="head"><h2>${t("source")}</h2></div>
       ${seg("source_kind", c.source_kind, [["youtube", "YouTube"], ["tiktok", "TikTok"], ["manual", t("manual")]])}
       <div class="list" style="margin-top:10px" id="srcfields">
@@ -884,22 +944,28 @@ async function postSheet(id) {
     ${p.video ? `<video class="player" src="${esc(p.video)}" controls playsinline preload="metadata" ${p.thumb ? `poster="${esc(p.thumb)}"` : ""}></video>` : ""}
     <div class="row" style="margin-top:14px">${statusTag(p.status)}<span class="small muted grow ellipsis">${esc(p.account)}${p.parts > 1 ? ` · ${t("part")} ${p.part}/${p.parts}` : ""} · ${dur(p.duration)}</span>
       <span class="mono small">${p.status === "published" ? when(p.published_at) : p.scheduled_at ? when(p.scheduled_at) : ""}</span></div>
+    ${p.wait ? `<div class="notes"><div class="note">${icon("pause", "s")}${t("wait_" + p.wait)}</div></div>` : ""}
     ${p.status === "published" ? `<div class="stats" style="grid-template-columns:repeat(3,1fr)"><button><b>${num(p.views)}</b><span>${t("views")}</span></button><button><b>${num(p.likes)}</b><span>${t("likes")}</span></button><button><b>${num(p.comments)}</b><span>${t("comments")}</span></button></div>` : ""}
     ${p.error ? `<div class="notes"><div class="note ${p.status === "failed" ? "bad" : ""}">${icon("alert", "s")}<div style="word-break:break-word">${esc(p.error)}${p.attempts ? `<div class="tiny muted" style="margin-top:4px">${p.attempts} ${t("attempts")}</div>` : ""}</div></div></div>` : ""}
     ${p.shot ? `<div class="section"><div class="head"><h2>${t("screenshot")}</h2></div><img src="${esc(p.shot)}" alt="" style="width:100%;border-radius:12px;border:1px solid var(--line)"></div>` : ""}
+    ${p.needs_review ? `<div class="notes"><div class="note">${icon("alert", "s")}<div>${t("retry_check_hint")}</div></div></div>
+      ${editable ? `<div class="list">${sw("checked_platform", false, t("retry_checked"))}</div>` : ""}` : ""}
     <div class="section"><div class="list"><label class="field"><span class="lbl">${t("caption")}</span><textarea id="pcap" rows="6" ${editable ? "" : "readonly"}>${esc(p.caption)}</textarea></label></div></div>
     <div class="section btns">
       ${p.status === "approval" && editable ? `<button class="btn primary" data-pa="approve">${icon("check", "s")}${t("publish")}</button><button class="btn" data-pa="now">${t("publish_now")}</button>` : ""}
-      ${p.status === "scheduled" && editable ? `<button class="btn" data-pa="now">${t("publish_now")}</button>` : ""}
-      ${p.status === "failed" && editable ? `<button class="btn primary" data-pa="retry">${icon("refresh", "s")}${t("retry")}</button>` : ""}
+      ${p.status === "scheduled" && editable && !p.wait ? `<button class="btn" data-pa="now">${t("publish_now")}</button>` : ""}
+      ${p.status === "failed" && editable ? `<button class="btn primary" data-pa="retry" ${p.needs_review ? "disabled" : ""}>${icon("refresh", "s")}${t("retry")}</button>` : ""}
       ${editable ? `<button class="btn" data-pa="caption">${t("save_caption")}</button><button class="btn danger" data-pa="skip">${t("skip")}</button>` : ""}
       ${p.url ? `<a class="btn block" href="${esc(p.url)}" target="_blank" rel="noopener">${icon("link", "s")}${t("open_post")}</a>` : ""}
     </div></div>`;
   const sh = openSheet(p.title || "#" + p.id, html);
+  const checked = $("[name=checked_platform]", sh);
+  if (checked) checked.onchange = () => { $("[data-pa=retry]", sh).disabled = !checked.checked; };
   sh.addEventListener("click", async (e) => {
     const b = e.target.closest("[data-pa]"); if (!b) return;
     busy(b, true);
-    try { await api(`/api/app/posts/${id}`, {body: {action: b.dataset.pa, caption: $("#pcap", sh).value}});
+    try { await api(`/api/app/posts/${id}`, {body: {action: b.dataset.pa, caption: $("#pcap", sh).value,
+      checked_platform: !!checked?.checked}});
       toast(b.dataset.pa === "skip" ? t("skipped_toast") : b.dataset.pa === "caption" ? t("saved") : t("approved_toast"));
       if (b.dataset.pa !== "caption") { closeSheet(); S.home = null; if (S.tab === "queue") viewQueue(); else if (S.tab === "air") viewAir(); } }
     catch (err) { fail(err); } finally { busy(b, false); }
@@ -1230,11 +1296,17 @@ function presetSummary(s) {
 }
 
 async function presetSheet(id, draft) {
-  const [defs, assets] = await Promise.all([api("/api/app/presets/defaults"), api("/api/app/assets")]);
+  const ro = !can("editor");
+  const [defs, assets, sources] = await Promise.all([
+    api("/api/app/presets/defaults"), api("/api/app/assets"),
+    ro ? [] : api("/api/app/presets/preview-sources")
+  ]);
   S.assets = assets;
   const p = draft || (id ? S.presets.find(x => x.id === id) : {name: "", settings: defs.settings});
   const s = JSON.parse(JSON.stringify(p.settings)); const av = defs.available;
-  const ro = !can("editor");
+  const previewOptions = [[0, t("preview_sample")],
+    ...sources.map(item => [item.id, `${item.title || "#" + item.id} · ${item.channel}`])];
+  const previewItem = sources.some(item => item.id === p.previewItem) ? p.previewItem : 0;
   const pick = (path, kinds) => { const cur = get(s, path); const opts = assets.filter(a => kinds.includes(a.kind));
     return `<div class="field"><span class="lbl">${t("file")}</span><div class="assets" style="padding:6px 0 0">${opts.map(a => `<button type="button" class="asset" data-pick="${path}" data-id="${a.id}" aria-pressed="${cur === a.id}">${a.kind === "image" ? `<img src="${esc(a.url)}" alt="">` : a.kind === "video" ? `<video src="${esc(a.url)}" muted playsinline preload="metadata"></video>` : `<div style="display:grid;place-items:center;height:100%">${icon("play")}</div>`}<span class="nm">${esc(a.name)}</span></button>`).join("")}
       <label class="asset add">${icon("plus")}<input type="file" hidden data-asset-up="${path}" accept="${kinds.includes("image") ? "image/*," : ""}${kinds.includes("video") ? "video/*," : ""}${kinds.includes("audio") ? "audio/*" : ""}"></label></div></div>`; };
@@ -1278,7 +1350,11 @@ async function presetSheet(id, draft) {
     ${block("parts", t("parts"), nfield("parts.length", t("part_len"), 'step="5" min="10" max="600"') + nfield("parts.min_last", t("min_last"), 'step="1" min="0" max="120"') +
       txt("parts.label", t("label")) + nfield("parts.label_seconds", t("label_secs"), 'step="0.5" min="0.5" max="10"') +
       choice("parts.label_position", t("position"), [["top", t("top_pos")], ["bottom", t("bottom_pos")]]))}
-    ${ro ? "" : `<div class="section"><button class="btn block" id="pprev">${icon("play", "s")}${t("preview")}</button><div id="pvbox"></div></div>
+    ${ro ? "" : `<div class="section">
+      <div class="list">${sel("preview_item", t("preview_source"), previewItem, previewOptions)}</div>
+      ${sources.length ? "" : `<p class="cap">${t("preview_no_sources")}</p>`}
+      <button class="btn block" style="margin-top:10px" id="pprev">${icon("play", "s")}${t("preview")}</button>
+      <div id="pvbox" aria-live="polite"></div></div>
     <div class="section btns"><button class="btn primary block" id="psave">${t("save")}</button></div>
     ${id ? `<div class="section"><div class="list"><button type="button" class="item danger" data-act="del-preset" data-id="${id}">${icon("trash")}<span class="grow">${t("delete")}</span></button></div></div>` : ""}`}
   </div>`;
@@ -1304,13 +1380,29 @@ async function presetSheet(id, draft) {
   root.addEventListener("change", async (e) => {
     const up = e.target.closest("[data-asset-up]"); if (!up || !up.files[0]) return;
     const fd = new FormData(); fd.append("file", up.files[0]); toast(t("loading"));
-    try { const a = await api("/api/app/assets", {body: fd}); set(s, up.dataset.assetUp, a.id); closeSheet(); presetSheet(id, {id, name: $("#pname", sh)?.value || p.name, settings: s}); }
+    try { const a = await api("/api/app/assets", {body: fd}); set(s, up.dataset.assetUp, a.id); closeSheet(); presetSheet(id, {id, name: $("#pname", sh)?.value || p.name, settings: s, previewItem: +$("[name=preview_item]", sh).value}); }
     catch (err) { fail(err); }
   });
   if (ro) return;
-  $("#pprev", sh).onclick = async (e) => { const b = e.currentTarget; busy(b, true); $("#pvbox", sh).innerHTML = `<p class="cap">${t("preview_wait")}</p>`;
-    try { const r = await api("/api/app/presets/preview", {body: {settings: s}}); $("#pvbox", sh).innerHTML = `<video class="player" style="margin-top:10px" src="${esc(r.url)}" controls autoplay playsinline></video>`; }
-    catch (err) { $("#pvbox", sh).innerHTML = ""; fail(err); } finally { busy(b, false); } };
+  const sourceSelect = $("[name=preview_item]", sh);
+  const previewBox = $("#pvbox", sh);
+  sourceSelect.onchange = () => { previewBox.replaceChildren(); };
+  $("#pprev", sh).onclick = async e => {
+    const button = e.currentTarget;
+    busy(button, true);
+    sourceSelect.disabled = true;
+    previewBox.innerHTML = `<p class="cap">${t("preview_wait")}</p>`;
+    try {
+      const r = await api("/api/app/presets/preview", {body: {settings: s, item_id: +sourceSelect.value}});
+      previewBox.innerHTML = `${r.parts > 1 ? `<p class="cap">${t("preview_first_part", {n: r.parts})}</p>` : ""}
+        <video class="player" style="margin-top:10px" src="${esc(r.url)}" controls playsinline></video>`;
+    } catch (err) {
+      previewBox.innerHTML = `<p class="cap danger">${esc(err.message)}</p>`;
+    } finally {
+      sourceSelect.disabled = false;
+      busy(button, false);
+    }
+  };
   $("#psave", sh).onclick = async (e) => { const b = e.currentTarget; busy(b, true);
     try { await api(id ? `/api/app/presets/${id}` : "/api/app/presets", {method: id ? "PUT" : "POST", body: {name: $("#pname", sh).value, settings: s}}); toast(t("saved")); closeSheet(); closeSheet(); presetsSheet(); }
     catch (err) { fail(err); } finally { busy(b, false); } };
@@ -1404,12 +1496,118 @@ async function settingsSheet() {
 }
 
 async function groupSheet() {
-  let st; try { st = await api("/api/app/settings"); } catch (e) { return fail(e); }
-  const g = st.group;
-  const sh = openSheet(t("group"), `<div class="wrap">${g.id ? `<div class="list"><div class="item"><div class="grow"><div style="font-weight:600">${esc(g.title || g.id)}</div><div class="sub">${t("group_on")}</div></div><span class="tag on">on</span></div></div>
-    ${can("owner") ? `<div class="section"><button class="btn danger block" data-act="group-off">${t("disconnect")}</button></div>` : ""}`
-    : `<div class="list"><div class="empty" style="text-align:left"><h2>${t("group_none")}</h2><p class="small" style="white-space:pre-line;margin-top:8px">${t("group_steps")}</p></div></div>`}
-    <p class="cap">${t("topic_hint")}</p></div>`);
+  let data;
+  try { data = await api("/api/app/group"); } catch (e) { return fail(e); }
+  const topicRow = (name, url, detail = "") => {
+    const content = `${icon("chat", "s")}<div class="grow"><div>${esc(name)}</div>${detail ? `<div class="sub">${esc(detail)}</div>` : ""}</div>`;
+    return url
+      ? `<a class="item" data-tg-link href="${esc(url)}">${content}${icon("chev", "chev")}</a>`
+      : `<div class="item">${content}</div>`;
+  };
+  const groups = data.groups.map(group => `
+    <section class="section">
+      <div class="list"><div class="item">
+        <div class="grow"><b>${esc(group.title || group.id)}</b><div class="sub">${esc(group.profiles.join(" · "))}</div></div>
+        ${group.url ? `<a class="btn sm" data-tg-link href="${esc(group.url)}">${t("group_open")}</a>` : ""}
+      </div></div>
+      ${group.tools.length ? `<div class="list" style="margin-top:10px">${group.tools.map(tool => topicRow(t("group_" + tool.kind), tool.url)).join("")}</div>` : ""}
+      <div class="section"><div class="head"><h2>${t("group_topics")}</h2></div>
+        <div class="list">${group.topics.length ? group.topics.map(topic =>
+          topicRow(topic.name, topic.url, topic.ready ? "" : t("group_topic_missing"))).join("")
+          : `<div class="empty small">${t("no_channels")}</div>`}</div>
+      </div>
+      ${group.topics.some(topic => !topic.ready) ? `<p class="cap">${t("group_topic_hint")}</p>` : ""}
+      ${can("owner") && group.disconnectable ? `<div class="section"><button class="btn danger" data-act="group-off">${t("disconnect")}</button></div>` : ""}
+    </section>`).join("");
+  openSheet(t("group"), `<div class="wrap">${groups
+    ? `<p class="cap">${t("group_menu_hint")}</p>${groups}`
+    : `<div class="list"><div class="empty" style="text-align:left"><h2>${t("group_none")}</h2>
+        <p class="small" style="white-space:pre-line;margin-top:8px">${t("group_steps")}</p></div></div>
+      ${can("owner") && data.bot ? `<a class="btn primary block section" data-tg-link href="https://t.me/${esc(data.bot)}?startgroup=true">${t("group_add_bot")}</a>` : ""}`
+  }</div>`);
+}
+
+async function channelCheckSheet(id) {
+  const endpoint = `/api/app/channels/${id}/check`;
+  const sh = openSheet(t("channel_check"), '<div class="wrap" id="channel-check-body"><div class="skeleton"></div></div>');
+  const body = $("#channel-check-body", sh);
+  const stages = ["download", "montage", "telegram", "tiktok"];
+  let data, timer, busyRequest = false, requestId;
+  const working = stage => ["queued", "download", "montage", "telegram", "approved", "tiktok"].includes(stage);
+
+  function render() {
+    const check = data.check;
+    const stage = check?.stage;
+    if (!check || stage === "cancelled") {
+      body.innerHTML = data.has_group
+        ? `<p class="small muted">${t("check_hint")}</p><form class="section" data-check-start>
+          <div class="list">${inp("url", t("check_sample"), "", 'type="url" required maxlength="500" inputmode="url" placeholder="https://www.youtube.com/shorts/…"')}</div>
+          <button class="btn primary block section">${t("check_start")}</button></form>`
+        : `<p class="small muted">${t("check_needs_group")}</p><button class="btn" data-act="group">${t("group")}</button>`;
+      return;
+    }
+    const step = stage === "done" ? stages.length : stage === "ready" || stage === "approved" ? 3
+      : Math.max(0, stages.indexOf(stage === "failed" ? check.failed_at : stage));
+    const stageRows = stages.map((name, index) => {
+      const state = index < step ? "done" : index === step && stage === "failed" ? "failed"
+        : index === step && stage !== "ready" ? "running" : "wait";
+      return `<div class="item"><span class="grow">${t("check_step_" + name)}</span><span class="tag ${state === "done" ? "on" : state === "failed" ? "bad" : ""}">${t("check_" + state)}</span></div>`;
+    }).join("");
+    body.innerHTML = `<div class="list">${stageRows}</div>
+      ${check.error ? `<div class="notes"><div class="note bad">${icon("alert", "s")}<div>${esc(check.error)}</div></div></div>` : ""}
+      ${check.telegram_url ? `<a class="btn section" data-tg-link href="${esc(check.telegram_url)}">${t("check_open_video")}</a>` : ""}
+      ${stage === "ready" ? `<p class="small muted section">${t(data.targets.length ? "check_review" : "check_needs_account")}</p>
+        ${data.targets.length ? `<form class="section" data-check-approve><div class="list">${sel("account", t("accounts"), data.targets[0].id, data.targets.map(a => [a.id, a.name]))}</div>
+        <button class="btn primary block section">${t("check_approve")}</button></form>` : ""}` : ""}
+      ${stage === "done" ? `<p class="small section">${t("check_sent")}</p>` : ""}
+      ${stage === "queued" || stage === "ready" ? `<button class="btn section" data-check-cancel>${t("cancel")}</button>` : ""}
+      ${stage === "failed" || stage === "done" ? `<button class="btn section" data-check-again>${t("check_again")}</button>` : ""}`;
+  }
+
+  function poll() {
+    clearTimeout(timer);
+    if (!sh.isConnected || !working(data?.check?.stage)) return;
+    timer = setTimeout(async () => {
+      if (!sh.isConnected) return;
+      if (busyRequest) return poll();
+      try { data = await api(endpoint); if (sh.isConnected) render(); } catch (e) { fail(e); }
+      poll();
+    }, 2200);
+  }
+
+  async function change(button, path, payload) {
+    if (busyRequest) return;
+    busyRequest = true;
+    busy(button, true);
+    try {
+      data.check = await api(path, {body: payload});
+      render();
+    } catch (e) { fail(e); }
+    finally { busyRequest = false; busy(button, false); poll(); }
+  }
+  body.addEventListener("submit", e => {
+    e.preventDefault();
+    if (e.target.matches("[data-check-start]")) {
+      requestId ||= crypto.randomUUID().replaceAll("-", "");
+      change(e.submitter, endpoint, {id: requestId, url: e.target.url.value.trim()});
+    } else if (e.target.matches("[data-check-approve]")) {
+      change(e.submitter, `${endpoint}/${data.check.id}/approve`, {account_id: +e.target.account.value});
+    }
+  });
+  body.addEventListener("click", e => {
+    if (e.target.closest("[data-check-again]")) {
+      requestId = undefined;
+      data.check = null;
+      render();
+    }
+    const cancel = e.target.closest("[data-check-cancel]");
+    if (cancel) {
+      requestId = undefined;
+      change(cancel, `${endpoint}/${data.check.id}/cancel`, {});
+    }
+  });
+  try { data = await api(endpoint); render(); poll(); }
+  catch (e) { body.textContent = e.message; }
 }
 
 async function teamSheet() {
@@ -1479,6 +1677,10 @@ function closeSheet() {
 
 /* ---------------------------------------------------------------- events */
 document.addEventListener("click", async (e) => {
+  const telegram = e.target.closest("[data-tg-link]");
+  if (telegram && tg && tg.openTelegramLink) {
+    try { tg.openTelegramLink(telegram.href); e.preventDefault(); return; } catch (_) {}
+  }
   const tab = e.target.closest("[data-tab]"); if (tab) return go(tab.dataset.tab);
   const segb = e.target.closest("[data-seg] button");
   if (segb) { const w = segb.parentElement; w.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b === segb)); const hid = w.nextElementSibling; if (hid && hid.type === "hidden") hid.value = segb.dataset.v;
@@ -1526,9 +1728,15 @@ document.addEventListener("click", async (e) => {
       case "history": return historySheet();
       case "settings": return settingsSheet();
       case "group": return groupSheet();
+      case "channel-check": return channelCheckSheet(id);
       case "team": return teamSheet();
       case "updates": return updatesSheet();
-      case "group-off": if (!confirm(t("sure"))) return; await api("/api/app/group/disconnect", {body: {}}); closeSheet(); return groupSheet();
+      case "group-off":
+        if (!confirm(t("group_disconnect_check"))) return;
+        await api("/api/app/group/disconnect", {body: {}});
+        closeSheet();
+        if (S.tab === "air") { S.home = null; await viewAir(); }
+        return groupSheet();
       case "dl-cookies": { const sh = openSheet(t("dl_cookies"), `<div class="wrap"><p class="small muted">${t("dl_cookies_hint")}</p><div class="list" style="margin-top:12px"><label class="field"><textarea id="dck" rows="10" spellcheck="false" style="font:12px var(--mono)"></textarea></label></div><div class="section"><button class="btn primary block" id="dcks">${t("save")}</button></div></div>`);
         $("#dcks", sh).onclick = async () => { try { await api("/api/app/settings/download-cookies", {body: {text: $("#dck", sh).value}}); toast(t("saved")); closeSheet(); closeSheet(); settingsSheet(); } catch (err) { fail(err); } }; return; }
       case "ytdlp": { busy(a, true); const r = await api("/api/app/ytdlp/update", {body: {}}); busy(a, false); toast("yt-dlp " + r.version); return; }
@@ -1562,15 +1770,22 @@ async function start() {
   const qs = new URLSearchParams(location.search);
   const want = qs.get("tab");
   const loginId = +qs.get("login") || 0;
+  const postId = +qs.get("post") || 0;
+  const linkedProfile = +qs.get("profile") || 0;
+  if (S.profiles.some(profile => profile.id === linkedProfile)) S.profile = linkedProfile;
   renderTabs(); go(["channels", "queue", "accounts", "more"].includes(want) ? want : (loginId ? "accounts" : "air"));
   if (want === "updates") updatesSheet();
+  if (Number.isSafeInteger(postId) && postId > 0) postSheet(postId);
   // Deeplink from the group bot: /login <id> → open the sign-in window
   // for that account straight away.
   if (loginId) {
     setTimeout(async () => {
       try { S.accounts = await api("/api/app/accounts"); } catch (e) {}
       const acc = (S.accounts || []).find(a => a.id === loginId);
-      if (acc) { accountSheet(loginId); setTimeout(() => remoteLogin(loginId, null), 300); }
+      if (acc) {
+        accountSheet(loginId);
+        if (acc.method === "web") setTimeout(() => remoteLogin(loginId, null), 300);
+      }
     }, 400);
   }
   setInterval(() => { if (S.tab === "air" && !stack.length && document.visibilityState === "visible") viewAir(); }, 30000);

@@ -18,12 +18,12 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from . import core, montage, scheduler, sources, tg
 from .config import settings as env
-from .models import Account, Asset, Channel, Clip, Item, Post, Preset, now
+from .models import Account, Asset, Channel, ChannelCheck, Clip, Item, Post, Preset, now
 
 PLATFORM_LIMITS = {"tiktok": 2200, "youtube": 5000}
 SENT_STATUSES = ("published", "draft")
@@ -147,8 +147,11 @@ def add_url(db: Session, ch: Channel, url: str) -> Item:
 
 
 # ------------------------------------------------------------------ process
-def assets_map(db: Session) -> dict[int, dict]:
-    return {a.id: {"path": a.path, "kind": a.kind} for a in db.scalars(select(Asset)).all()}
+def assets_map(db: Session, allowed_profiles: list[int] | None = None) -> dict[int, dict]:
+    q = select(Asset)
+    if allowed_profiles is not None:
+        q = q.where(Asset.profile_id.in_(allowed_profiles))
+    return {a.id: {"path": a.path, "kind": a.kind} for a in db.scalars(q)}
 
 
 def _transcriber(cfg: dict):
@@ -227,9 +230,13 @@ def process_item(db: Session, item: Item) -> list[Clip]:
         item.error = (str(e) or e.__class__.__name__)[:1000]
         if item.attempts >= 3 or isinstance(e, montage.MontageError):
             item.status = "failed"
+            db.commit()
+            lang = core.lang(db)
             core.event(db, f"«{ch.name}»: video failed — {item.error[:300]}", "error", ch.id)
-            tg.to_errors(db, f"<b>{_e(ch.name)}</b>\n" + core.t(core.lang(db), "item_failed",
-                         title=_e(item.title[:80] or item.source_vid)) + f"\n<code>{_e(item.error[:600])}</code>", profile_id=ch.profile_id)
+            tg.to_errors(db, f"<b>{_e(ch.name)}</b>\n" + core.t(lang, "item_failed",
+                         title=_e(item.title[:80] or item.source_vid)) + f"\n<code>{_e(item.error[:600])}</code>",
+                         profile_id=ch.profile_id, markup={"inline_keyboard": [[
+                             {"text": core.t(lang, "retry_processing"), "callback_data": f"ri:{item.id}"}]]})
         else:
             item.status = "new"
             item.retry_at = now() + 600 * item.attempts
@@ -415,9 +422,11 @@ def publish_post(db: Session, post: Post) -> bool:
     if post.status != "scheduled":
         return False
     acc = db.get(Account, post.account_id)
-    ch = db.get(Channel, post.channel_id)
+    ch = db.get(Channel, post.channel_id, populate_existing=True)
     clip = db.get(Clip, post.clip_id)
     lang = core.lang(db)
+    if ch is not None and not ch.enabled:
+        return False
     if acc is None or clip is None or not Path(clip.path).exists():
         post.status = "failed"
         post.error = "the file or the account is gone"
@@ -455,11 +464,14 @@ def publish_post(db: Session, post: Post) -> bool:
             core.event(db, f"{_account_label(acc)}: sign-in expired", "error", post.channel_id, post.id)
             tg.to_errors(db, core.t(lang, "session_expired", account=_e(_account_label(acc))), e.shot,
                          profile_id=acc.profile_id,
-                         markup=tg.login_button(acc.id, core.t(lang, "sign_in")))
+                         markup=tg.login_button(acc.id, core.t(lang, "sign_in"),
+                                                group=bool(tg.group_id(db, acc.profile_id)),
+                                                profile_id=acc.profile_id))
         db.commit()
         return False
     except uploaders.UploadError as e:
         post.error = str(e)[:1000]
+        post.needs_review = e.uncertain
         post.debug_shot = e.shot or ""
         max_attempts = core.get_int(db, "max_attempts", 3)
         cooled = safety.on_failure(db, acc, post.error, e.shot)
@@ -473,11 +485,17 @@ def publish_post(db: Session, post: Post) -> bool:
                        "warn", post.channel_id, post.id)
         else:
             post.status = "failed"
-            core.event(db, f"{_account_label(acc)}: not published — {post.error[:300]}", "error",
+            db.commit()
+            outcome = "upload unconfirmed" if post.needs_review else "not published"
+            core.event(db, f"{_account_label(acc)}: {outcome} — {post.error[:300]}", "error",
                        post.channel_id, post.id)
+            profile_id = ch.profile_id if ch else acc.profile_id
             tg.to_errors(db, f"<b>{_e(ch.name if ch else '')}</b>\n" + core.t(
-                lang, "failed", account=_e(_account_label(acc)), error=_e(post.error[:600])), e.shot,
-                profile_id=acc.profile_id)
+                lang, "upload_outcome_unknown" if post.needs_review else "failed",
+                account=_e(_account_label(acc)), error=_e(post.error[:600])), e.shot,
+                profile_id=profile_id, markup=tg.post_button(
+                    post.id, core.t(lang, "review_post" if post.needs_review else "open_post_details"),
+                    group=bool(tg.group_id(db, profile_id))))
         db.commit()
         return False
     post.status = "draft" if res.draft else "published"
@@ -501,6 +519,15 @@ def publish_post(db: Session, post: Post) -> bool:
 
 
 def defer_for_posting_limits(db: Session, post: Post, ch: Channel | None, acc: Account) -> bool:
+    slot = posting_limit_until(db, ch, acc, seed=post.id)
+    if not slot:
+        return False
+    post.scheduled_at = slot
+    db.commit()
+    return True
+
+
+def posting_limit_until(db: Session, ch: Channel | None, acc: Account, seed: int = 0) -> int:
     schedule = account_schedule(ch, acc)
     limits = scheduler.normalized(schedule)
     ts = now()
@@ -508,26 +535,26 @@ def defer_for_posting_limits(db: Session, post: Post, ch: Channel | None, acc: A
     local = datetime.fromtimestamp(ts, tz)
     midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
     gap = limits["gap"] * 60
+    earliest = min(int(midnight.timestamp()), ts - gap)
     recent = list(db.scalars(select(Post.published_at).where(
         Post.account_id == acc.id, Post.status.in_(SENT_STATUSES),
-        Post.published_at >= min(int(midnight.timestamp()), ts - gap)
+        Post.published_at >= earliest
     )).all())
+    recent.extend(db.scalars(select(ChannelCheck.sent_at).where(
+        ChannelCheck.account_id == acc.id, ChannelCheck.sent_at >= earliest)))
     today = sum(stamp >= midnight.timestamp() for stamp in recent)
     after = max(ts, max(recent, default=0) + gap)
     if limits["per_day"] and today >= limits["per_day"]:
         after = max(after, int((midnight + timedelta(days=1)).timestamp()))
-    if after <= ts:
-        return False
-    post.scheduled_at = scheduler.next_slot(schedule, recent, after, tz, seed=post.id)
-    db.commit()
-    return True
+    return scheduler.next_slot(schedule, recent, after, tz, seed=seed) if after > ts else 0
 
 
 def due_posts(db: Session) -> list[Post]:
     """Posts whose time has come, on accounts that can publish (a paused or
     signed-out account does not hold up the others)."""
-    return list(db.scalars(select(Post).join(Account, Post.account_id == Account.id).where(
+    return list(db.scalars(select(Post).join(Account, Post.account_id == Account.id).join(Channel).where(
         Post.status == "scheduled", Post.scheduled_at <= now(),
+        Channel.enabled.is_(True),
         Account.paused.is_(False), Account.status.not_in(UNAVAILABLE_ACCOUNTS), Account.cooldown_until <= now())
         .order_by(Post.scheduled_at).limit(20)).all())
 
@@ -538,12 +565,24 @@ def next_item(db: Session) -> Item | None:
         .order_by(Item.published_at, Item.id).limit(1))
 
 
+def retry_item(db: Session, item: Item, statuses=("failed",)) -> bool:
+    result = db.execute(update(Item).where(Item.id == item.id, Item.status.in_(statuses))
+                        .values(status="new", attempts=0, retry_at=0, error=""))
+    db.commit()
+    return result.rowcount == 1
+
+
+def post_needs_review(post: Post) -> bool:
+    return bool(post.needs_review or "before retrying." in (post.error or "").lower())
+
+
 def recover(db: Session) -> None:
     """Retry interrupted local work. A remote submission may already exist."""
     for item in db.scalars(select(Item).where(Item.status.in_(("downloading", "processing")))).all():
         item.status = "new"
     for post in db.scalars(select(Post).where(Post.status == "publishing")).all():
         post.status = "failed"
+        post.needs_review = True
         post.error = "Publishing was interrupted. Check the platform before retrying."
     for post in db.scalars(select(Post).where(Post.status == "published", Post.remote_url == "",
                                              Post.error == "in the TikTok inbox: publish it from the app")).all():
