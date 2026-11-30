@@ -432,6 +432,12 @@ ru: {
   wait_cooldown: "Временная пауза аккаунта", wait_checking: "Проверяется вход", wait_account_check: "Нужно проверить аккаунт",
   retry_check_hint: "Площадка могла принять ролик. Проверь публикации и входящие аккаунта перед повтором.",
   retry_checked: "Я проверил аккаунт. Этого ролика там нет.",
+  tiktok_checking: "ClipFlow проверяет исходную отправку через TikTok. Повтор пока недоступен.",
+  reschedule: "Перенести", reschedule_from: "Не раньше (время устройства)", find_slot: "Найти время",
+  slot_result: "Доступно {time}", confirm_slot: "Подтвердить перенос",
+  platform_captions: "Подписи по площадкам", caption_inherit: "Если поле пустое, используется общий шаблон.",
+  tiktok_caption: "Подпись TikTok", youtube_heading: "Заголовок YouTube", youtube_description: "Описание YouTube",
+  tiktok_draft_caption: "В черновик TikTok подпись нужно вставить вручную.",
   channel_check: "Проверить связку", check_sample: "Ссылка на твой YouTube Shorts",
   check_start: "Запустить проверку", check_again: "Проверить другой ролик",
   check_hint: "ClipFlow соберёт пробный ролик и отправит его в тему канала. Черновик TikTok отправится после подтверждения.",
@@ -579,6 +585,12 @@ en: {
   wait_cooldown: "Account temporarily paused", wait_checking: "Checking sign-in", wait_account_check: "Account needs attention",
   retry_check_hint: "The platform may have received this video. Check the account's posts and inbox before retrying.",
   retry_checked: "I checked the account and did not find this video.",
+  tiktok_checking: "ClipFlow is checking the original upload with TikTok. Retry is unavailable for now.",
+  reschedule: "Reschedule", reschedule_from: "Not before (device time)", find_slot: "Find a time",
+  slot_result: "Available at {time}", confirm_slot: "Confirm reschedule",
+  platform_captions: "Captions by platform", caption_inherit: "Empty fields use the shared template.",
+  tiktok_caption: "TikTok caption", youtube_heading: "YouTube title", youtube_description: "YouTube description",
+  tiktok_draft_caption: "Paste the caption manually when editing the TikTok draft.",
   channel_check: "Test channel", check_sample: "Link to your YouTube Short",
   check_start: "Run check", check_again: "Test another video",
   check_hint: "ClipFlow edits a sample and sends it to the channel topic. Sending it as a TikTok draft requires approval.",
@@ -876,6 +888,12 @@ async function channelSheet(id) {
       <div class="list"><label class="field"><span class="lbl">${t("caption_tpl")}</span><textarea name="caption_template" rows="3">${esc(c.caption_template)}</textarea>
         <div class="chips">${["{title}", "{description}", "{hashtags}", "{part_label}", "{channel}"].map(v => `<button type="button" class="chip" data-ins="${v}">${v}</button>`).join("")}</div></label>
         ${inp("hashtags", t("hashtags"), c.hashtags, 'placeholder="#vpn #лайфхак" data-tags').replace("</label>", `<div class="hint danger" data-tags-warn ${(c.hashtags.match(/#?[\wа-яё]+/gi) || []).length > 5 ? "" : "hidden"}>${t("tags_many")}</div></label>`)}${inp("strip_tags", t("strip"), c.strip_tags)}</div></div>
+    <details class="section list">
+      <summary class="item">${t("platform_captions")}</summary>
+      <p class="cap">${t("caption_inherit")}</p>
+      ${[["tiktok", "tiktok_caption"], ["youtube_title", "youtube_heading"], ["youtube_description", "youtube_description"]]
+        .map(([key, label]) => `<label class="field"><span class="lbl">${t(label)}</span><textarea name="caption_${key}" maxlength="3000" rows="2">${esc(c.platform_captions?.[key] || "")}</textarea></label>`).join("")}
+    </details>
     <div class="section"><div class="head"><h2>${t("montage")}</h2></div>
       <div class="list">${sel("preset_id", t("montage"), c.preset_id || "", [["", t("no_montage")], ...S.presets.map(p => [p.id, p.name])])}</div></div>
     <div class="section"><div class="head"><h2>${t("schedule")}</h2></div>
@@ -908,6 +926,8 @@ async function channelSheet(id) {
     const body = {name: f.name.value, source_kind: f.source_kind.value, source_ref: f.source_ref.value, enabled: f.enabled.checked, approval: f.approval.checked,
       only_shorts: f.only_shorts.checked, max_duration: +f.max_duration.value || 0, poll_minutes: +f.poll_minutes.value || 10, since: f.since_mode.value === "now" && !id ? 0 : since,
       caption_template: f.caption_template.value, hashtags: f.hashtags.value, strip_tags: f.strip_tags.value, preset_id: f.preset_id.value ? +f.preset_id.value : null,
+      platform_captions: {tiktok: f.caption_tiktok.value, youtube_title: f.caption_youtube_title.value,
+        youtube_description: f.caption_youtube_description.value},
       schedule: {windows: wins, per_day: +f.per_day.value || 0, gap: +f.gap.value || 0, jitter: +f.jitter.value || 0, delay: +f.delay.value || 0},
       options: {visibility: f.visibility.value, made_for_kids: f.made_for_kids.checked},
       targets: [...f.querySelectorAll("[name=target]:checked")].map(x => +x.value)};
@@ -940,6 +960,7 @@ async function viewQueue() {
 async function postSheet(id) {
   let p; try { p = await api(`/api/app/posts/${id}`); } catch (e) { return fail(e); }
   const editable = ["approval", "scheduled", "failed"].includes(p.status) && can("editor");
+  const canMove = editable && !p.needs_review && ["scheduled", "failed"].includes(p.status);
   const html = `<div class="wrap">
     ${p.video ? `<video class="player" src="${esc(p.video)}" controls playsinline preload="metadata" ${p.thumb ? `poster="${esc(p.thumb)}"` : ""}></video>` : ""}
     <div class="row" style="margin-top:14px">${statusTag(p.status)}<span class="small muted grow ellipsis">${esc(p.account)}${p.parts > 1 ? ` · ${t("part")} ${p.part}/${p.parts}` : ""} · ${dur(p.duration)}</span>
@@ -948,16 +969,27 @@ async function postSheet(id) {
     ${p.status === "published" ? `<div class="stats" style="grid-template-columns:repeat(3,1fr)"><button><b>${num(p.views)}</b><span>${t("views")}</span></button><button><b>${num(p.likes)}</b><span>${t("likes")}</span></button><button><b>${num(p.comments)}</b><span>${t("comments")}</span></button></div>` : ""}
     ${p.error ? `<div class="notes"><div class="note ${p.status === "failed" ? "bad" : ""}">${icon("alert", "s")}<div style="word-break:break-word">${esc(p.error)}${p.attempts ? `<div class="tiny muted" style="margin-top:4px">${p.attempts} ${t("attempts")}</div>` : ""}</div></div></div>` : ""}
     ${p.shot ? `<div class="section"><div class="head"><h2>${t("screenshot")}</h2></div><img src="${esc(p.shot)}" alt="" style="width:100%;border-radius:12px;border:1px solid var(--line)"></div>` : ""}
-    ${p.needs_review ? `<div class="notes"><div class="note">${icon("alert", "s")}<div>${t("retry_check_hint")}</div></div></div>
+    ${p.checking_tiktok ? `<div class="notes"><div class="note">${icon("alert", "s")}${t("tiktok_checking")}</div></div>`
+    : p.needs_review ? `<div class="notes"><div class="note">${icon("alert", "s")}<div>${t("retry_check_hint")}</div></div></div>
       ${editable ? `<div class="list">${sw("checked_platform", false, t("retry_checked"))}</div>` : ""}` : ""}
-    <div class="section"><div class="list"><label class="field"><span class="lbl">${t("caption")}</span><textarea id="pcap" rows="6" ${editable ? "" : "readonly"}>${esc(p.caption)}</textarea></label></div></div>
+    <div class="section"><div class="list">
+      ${p.youtube_heading ? `<label class="field"><span class="lbl">${t("youtube_heading")}</span><input id="pheading" maxlength="100" value="${esc(p.youtube_heading)}" ${editable ? "" : "readonly"}></label>` : ""}
+      <label class="field"><span class="lbl">${t(p.youtube_heading ? "youtube_description" : "caption")}</span><textarea id="pcap" rows="6" ${editable ? "" : "readonly"}>${esc(p.caption)}</textarea></label></div>
+      ${p.tiktok_inbox ? `<p class="cap">${t("tiktok_draft_caption")}</p>` : ""}</div>
     <div class="section btns">
       ${p.status === "approval" && editable ? `<button class="btn primary" data-pa="approve">${icon("check", "s")}${t("publish")}</button><button class="btn" data-pa="now">${t("publish_now")}</button>` : ""}
       ${p.status === "scheduled" && editable && !p.wait ? `<button class="btn" data-pa="now">${t("publish_now")}</button>` : ""}
-      ${p.status === "failed" && editable ? `<button class="btn primary" data-pa="retry" ${p.needs_review ? "disabled" : ""}>${icon("refresh", "s")}${t("retry")}</button>` : ""}
-      ${editable ? `<button class="btn" data-pa="caption">${t("save_caption")}</button><button class="btn danger" data-pa="skip">${t("skip")}</button>` : ""}
+      ${p.status === "failed" && editable && !p.checking_tiktok ? `<button class="btn primary" data-pa="retry" ${p.needs_review ? "disabled" : ""}>${icon("refresh", "s")}${t("retry")}</button>` : ""}
+      ${editable ? `<button class="btn" data-pa="caption">${t("save_caption")}</button>
+        ${p.checking_tiktok ? "" : `<button class="btn danger" data-pa="skip">${t("skip")}</button>`}` : ""}
       ${p.url ? `<a class="btn block" href="${esc(p.url)}" target="_blank" rel="noopener">${icon("link", "s")}${t("open_post")}</a>` : ""}
-    </div></div>`;
+    </div>
+    ${canMove ? `<details class="list section"><summary class="item">${t("reschedule")}</summary>
+      <form class="field" id="post-slot">
+        <label><span class="lbl">${t("reschedule_from")}</span><input type="datetime-local" name="when" required></label>
+        <button class="btn" type="submit">${t("find_slot")}</button>
+        <div class="small" role="status" id="post-slot-result"></div>
+      </form></details>` : ""}</div>`;
   const sh = openSheet(p.title || "#" + p.id, html);
   const checked = $("[name=checked_platform]", sh);
   if (checked) checked.onchange = () => { $("[data-pa=retry]", sh).disabled = !checked.checked; };
@@ -965,11 +997,41 @@ async function postSheet(id) {
     const b = e.target.closest("[data-pa]"); if (!b) return;
     busy(b, true);
     try { await api(`/api/app/posts/${id}`, {body: {action: b.dataset.pa, caption: $("#pcap", sh).value,
-      checked_platform: !!checked?.checked}});
+      youtube_heading: $("#pheading", sh)?.value, checked_platform: !!checked?.checked}});
       toast(b.dataset.pa === "skip" ? t("skipped_toast") : b.dataset.pa === "caption" ? t("saved") : t("approved_toast"));
       if (b.dataset.pa !== "caption") { closeSheet(); S.home = null; if (S.tab === "queue") viewQueue(); else if (S.tab === "air") viewAir(); } }
     catch (err) { fail(err); } finally { busy(b, false); }
   });
+  const slot = $("#post-slot", sh);
+  if (slot) {
+    let requested = 0;
+    const input = slot.elements.when;
+    const button = $("button", slot);
+    const result = $("#post-slot-result", slot);
+    const showTime = ts => new Date(ts * 1000).toLocaleString(LANG, {dateStyle: "medium", timeStyle: "short"});
+    input.oninput = () => { requested = 0; result.textContent = ""; button.textContent = t("find_slot"); };
+    slot.onsubmit = async e => {
+      e.preventDefault();
+      const ts = Math.floor(new Date(input.value).getTime() / 1000);
+      if (!Number.isSafeInteger(ts)) return;
+      input.disabled = button.disabled = true;
+      try {
+        if (requested === ts) {
+          const updated = await api(`/api/app/posts/${id}`, {body: {action: "reschedule", at: ts}});
+          toast(t("slot_result", {time: showTime(updated.scheduled_at)}));
+          closeSheet();
+          if (S.tab === "queue") viewQueue();
+          if (S.tab === "air") viewAir();
+        } else {
+          const next = await api(`/api/app/posts/${id}/slot?not_before=${ts}`);
+          requested = ts;
+          result.textContent = t("slot_result", {time: showTime(next.at)});
+          button.textContent = t("confirm_slot");
+        }
+      } catch (err) { fail(err); }
+      finally { input.disabled = button.disabled = false; }
+    };
+  }
 }
 
 /* ---------------------------------------------------------------- accounts */

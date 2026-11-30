@@ -18,7 +18,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from . import core, montage, scheduler, sources, tg
@@ -26,6 +26,8 @@ from .config import settings as env
 from .models import Account, Asset, Channel, ChannelCheck, Clip, Item, Post, Preset, now
 
 PLATFORM_LIMITS = {"tiktok": 2200, "youtube": 5000}
+TIKTOK_RECHECK_INTERVAL = 5 * 60
+TIKTOK_RECHECK_WINDOW = 24 * 3600
 SENT_STATUSES = ("published", "draft")
 UNAVAILABLE_ACCOUNTS = ("expired", "checking", "error")
 _busy = {"process": False, "publish": False}
@@ -260,10 +262,9 @@ def make_posts(db: Session, ch: Channel, item: Item, clips: list[Clip]) -> list[
                 core.event(db, f"«{ch.name}»: {item.title[:60] or item.source_vid} is already on "
                                f"{_account_label(acc)} — not repeated", "info", ch.id)
                 continue
-            caption = build_caption(ch.caption_template, title=item.title, description=item.description,
-                                    hashtags=ch.hashtags, part=clip.part, parts=clip.parts,
-                                    channel=ch.name, strip_tags=ch.strip_tags, platform=acc.platform)
+            caption, heading = post_caption(ch, item, clip, acc.platform)
             post = Post(clip_id=clip.id, channel_id=ch.id, account_id=acc.id, caption=caption,
+                        youtube_heading=heading,
                         status="approval" if ch.approval else "scheduled")
             db.add(post)
             posts.append(post)
@@ -277,6 +278,21 @@ def make_posts(db: Session, ch: Channel, item: Item, clips: list[Clip]) -> list[
             for p in fresh:
                 schedule_post(db, p, ch)
     return posts
+
+
+def post_caption(ch: Channel, item: Item, clip: Clip, platform: str) -> tuple[str, str]:
+    overrides = (ch.options or {}).get("platform_captions") or {}
+    values = {"title": item.title, "description": item.description, "hashtags": ch.hashtags,
+              "part": clip.part, "parts": clip.parts, "channel": ch.name,
+              "strip_tags": ch.strip_tags, "platform": platform}
+    if platform == "tiktok":
+        return build_caption(overrides.get("tiktok") or ch.caption_template, **values), ""
+    description = overrides.get("youtube_description")
+    title = overrides.get("youtube_title")
+    if not description and not title:
+        return build_caption(ch.caption_template, **values), ""
+    heading, _ = youtube_title(build_caption(title or ch.caption_template, **values))
+    return build_caption(description or ch.caption_template, **values), heading
 
 
 def backfill_posts(db: Session, ch: Channel, days: int = 3) -> int:
@@ -315,32 +331,42 @@ def account_schedule(ch: Channel | None, acc: Account | None) -> dict:
 
 
 def schedule_post(db: Session, post: Post, ch: Channel | None = None, at: int = 0) -> int:
-    ch = ch or db.get(Channel, post.channel_id)
-    if at:
-        post.scheduled_at = at
-    else:
-        taken = [p.published_at or p.scheduled_at for p in db.scalars(
-            select(Post).where(Post.account_id == post.account_id, Post.id != post.id,
-                               Post.status.in_(("scheduled", "publishing", *SENT_STATUSES)),
-                               Post.scheduled_at > now() - 2 * 86400)).all()]
-        # parts of one video go out in order: never before the previous part
-        prev = db.scalar(select(Post.scheduled_at).join(Clip).where(
-            Post.account_id == post.account_id, Clip.item_id == post.clip.item_id,
-            Clip.part < post.clip.part, Post.status.in_(("scheduled", "publishing", *SENT_STATUSES)))
-            .order_by(Post.scheduled_at.desc()).limit(1))
-        from . import safety
-        after = max(now() + 60, (prev or 0) + 60)
-        delay = scheduler.normalized(ch.schedule if ch else {})["delay"]
-        item = db.get(Item, post.clip.item_id) if post.clip else None
-        if delay and item is not None and item.published_at:
-            after = max(after, item.published_at + delay * 60)   # let the original go first
-        post.scheduled_at = scheduler.next_slot(
-            account_schedule(ch, post.account), taken, after, core.tz(db), seed=post.id,
-            others=safety.neighbours(db, post.account) if post.account else [],
-            others_gap=safety.SAME_ADDRESS_GAP)
+    post.scheduled_at = at or next_post_slot(db, post, ch)
     post.status = "scheduled"
     db.commit()
     return post.scheduled_at
+
+
+def next_post_slot(db: Session, post: Post, ch: Channel | None = None, not_before: int = 0) -> int:
+    from . import safety
+
+    ch = ch or db.get(Channel, post.channel_id)
+    ts = now()
+    booked_q = select(Post).where(Post.account_id == post.account_id, Post.id != post.id,
+                                  Post.status.in_(("scheduled", "publishing", *SENT_STATUSES)))
+    cutoff = ts - 2 * 86400
+    booked = db.scalars(booked_q.where(or_(Post.scheduled_at > cutoff, Post.published_at > cutoff))).all()
+    taken = [p.published_at or p.scheduled_at for p in booked]
+    taken.extend(db.scalars(select(ChannelCheck.sent_at).where(
+        ChannelCheck.account_id == post.account_id, ChannelCheck.sent_at > cutoff)))
+    clip = post.clip
+    after = max(ts + 60, not_before, post.account.cooldown_until if post.account else 0)
+    if clip:
+        others = db.scalars(booked_q.join(Clip).where(Clip.item_id == clip.item_id)).all()
+        earlier = [p.published_at or p.scheduled_at for p in others if p.clip.part < clip.part]
+        after = max(after, max(earlier, default=0) + 60)
+        delay = scheduler.normalized(ch.schedule if ch else {})["delay"]
+        if delay and clip.item.published_at:
+            after = max(after, clip.item.published_at + delay * 60)
+    sched = account_schedule(ch, post.account)
+    if not_before:
+        sched["jitter"] = 0
+    slot = scheduler.next_slot(sched, taken, after, core.tz(db), seed=post.id,
+                               others=safety.neighbours(db, post.account) if post.account else [],
+                               others_gap=safety.SAME_ADDRESS_GAP, strict=bool(not_before))
+    if not_before and clip and any(p.clip.part > clip.part and p.scheduled_at <= slot for p in others):
+        return 0
+    return slot
 
 
 # ------------------------------------------------------------------ approval
@@ -361,9 +387,34 @@ def approval_text(db: Session, clip: Clip, posts: list[Post]) -> str:
     lang = core.lang(db)
     accounts = ", ".join(_account_label(p.account) for p in posts)
     part = f" · {clip.part}/{clip.parts}" if clip.parts > 1 else ""
-    caption = posts[0].caption if posts else ""
-    return core.t(lang, "await_approval", account=_e(accounts) + part,
-                  when=f"{clip.duration:.0f} s", caption=_e(caption[:700]))
+    variants = list(dict.fromkeys((p.account.platform if p.account else "", p.youtube_heading or "", p.caption)
+                                 for p in posts))
+    if len(variants) == 1 and not variants[0][1]:
+        caption = escaped_preview(variants[0][2], 700)
+    else:
+        rows = []
+        for platform, title, caption in variants[:3]:
+            label = "TikTok" if platform == "tiktok" else "YouTube"
+            excerpt = escaped_preview("\n".join(filter(None, (title, caption))), 550 // max(1, min(3, len(variants))))
+            rows.append(f"<b>{label}</b>\n{excerpt}")
+        caption = "\n\n".join(rows)
+    if any(p.account and p.account.platform == "tiktok" and p.account.method == "api"
+           and (p.account.api or {}).get("mode", "inbox") == "inbox" for p in posts):
+        caption += "\n\n" + core.t(lang, "draft_caption_note")
+    return core.t(lang, "await_approval", account=escaped_preview(accounts, 150) + part,
+                  when=f"{clip.duration:.0f} s", caption=caption)
+
+
+def escaped_preview(text: str, limit: int) -> str:
+    parts = []
+    length = 0
+    for char in text:
+        safe = _e(char)
+        if length + len(safe) > limit - 1:
+            return "".join(parts) + "…"
+        parts.append(safe)
+        length += len(safe)
+    return "".join(parts)
 
 
 def _account_label(acc: Account | None) -> str:
@@ -440,12 +491,23 @@ def publish_post(db: Session, post: Post) -> bool:
         return False
     post.status = "publishing"
     post.attempts += 1
+    post.tiktok_publish_id = ""
+    post.tiktok_check_at = post.tiktok_check_until = 0
     db.commit()
     shot = core.debug_dir() / f"post{post.id}_{post.attempts}.png"
     title, caption = (youtube_title(post.caption) if acc.platform == "youtube" else ("", post.caption))
+    if acc.platform == "youtube" and post.youtube_heading:
+        title = post.youtube_heading
     options = dict(ch.options if ch else {})
     options.update(acc.options or {})
-    job = uploaders.Job(path=Path(clip.path), caption=caption, title=title, options=options, shot=shot)
+    def remember_tiktok_submission(publish_id: str) -> None:
+        post.tiktok_publish_id = publish_id
+        post.tiktok_check_at = now()
+        post.tiktok_check_until = now() + TIKTOK_RECHECK_WINDOW
+        db.commit()
+
+    job = uploaders.Job(path=Path(clip.path), caption=caption, title=title, options=options, shot=shot,
+                        on_tiktok_submit=remember_tiktok_submission)
     try:
         try:
             res = uploaders.publish(acc, job)
@@ -472,6 +534,8 @@ def publish_post(db: Session, post: Post) -> bool:
     except uploaders.UploadError as e:
         post.error = str(e)[:1000]
         post.needs_review = e.uncertain
+        if not e.uncertain:
+            post.tiktok_check_at = 0
         post.debug_shot = e.shot or ""
         max_attempts = core.get_int(db, "max_attempts", 3)
         cooled = safety.on_failure(db, acc, post.error, e.shot)
@@ -498,10 +562,23 @@ def publish_post(db: Session, post: Post) -> bool:
                     group=bool(tg.group_id(db, profile_id))))
         db.commit()
         return False
+    record_publication(db, post, res)
+    if shot.exists():
+        shot.unlink(missing_ok=True)
+    return True
+
+
+def record_publication(db: Session, post: Post, res) -> None:
+    from . import safety
+    acc = post.account
+    ch = db.get(Channel, post.channel_id)
+    lang = core.lang(db)
     post.status = "draft" if res.draft else "published"
     post.published_at = now()
     post.remote_url = res.url
     post.error = res.note
+    post.needs_review = False
+    post.tiktok_check_at = post.tiktok_check_until = 0
     acc.status = "ok"
     acc.fails = 0
     db.commit()
@@ -513,9 +590,40 @@ def publish_post(db: Session, post: Post) -> bool:
     if ch is not None and (res.draft or core.get(db, "notify_published") == "1"):
         tg.to_channel(db, ch, core.t(lang, "draft_sent" if res.draft else "published", account=_e(_account_label(acc)),
                                      url=res.url or _e(res.note)))
-    if shot.exists():
-        shot.unlink(missing_ok=True)
-    return True
+
+
+def checking_tiktok(post: Post) -> bool:
+    return bool(post.status == "failed" and post.tiktok_publish_id and post.tiktok_check_at
+                and post.tiktok_check_until > now())
+
+
+def reconcile_tiktok(db: Session) -> None:
+    from .uploaders import UploadError, tiktok_api
+    ts = now()
+    post = db.scalar(select(Post).join(Account, Post.account_id == Account.id).where(
+        Post.status == "failed", Post.tiktok_publish_id != "",
+        Post.tiktok_check_at > 0, Post.tiktok_check_at <= ts, Post.tiktok_check_until > ts,
+        Account.platform == "tiktok", Account.method == "api",
+        Account.cooldown_until <= ts, Account.paused.is_(False)
+    ).order_by(Post.tiktok_check_at, Post.id).limit(1))
+    if post is None:
+        return
+    # Persist the next attempt first. A failed status request never reuploads video.
+    post.tiktok_check_at = ts + TIKTOK_RECHECK_INTERVAL
+    db.commit()
+    try:
+        status = tiktok_api.publish_status(post.account, post.tiktok_publish_id)
+    except UploadError:
+        return
+    if status.get("status") == "FAILED":
+        post.error = "TikTok: " + str(status.get("fail_reason") or "upload failed")[:400]
+        post.needs_review = False
+        post.tiktok_check_at = post.tiktok_check_until = 0
+        db.commit()
+    else:
+        result = tiktok_api.status_result(status, post.tiktok_publish_id)
+        if result:
+            record_publication(db, post, result)
 
 
 def defer_for_posting_limits(db: Session, post: Post, ch: Channel | None, acc: Account) -> bool:

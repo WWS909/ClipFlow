@@ -1,5 +1,10 @@
 # Changes
 
+## 0.3.8 — 2026-12-01
+- Save TikTok API upload IDs and check the original upload after an interruption.
+- Find the next available slot and reschedule from the post card within account limits.
+- Set a TikTok caption and separate YouTube title and description templates. Review the variants in Telegram before approving.
+
 ## 0.3.7 — 2026-12-01
 - Run `/menu` in Telegram to open the queue, accounts and topics. Pause an individual channel from its topic.
 - The Mini App explains why queued videos are waiting and links to the connected chat and channel topics.

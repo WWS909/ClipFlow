@@ -207,6 +207,7 @@ class Post(Base):
     channel_id: Mapped[int] = mapped_column(ForeignKey("channels.id", ondelete="CASCADE"), index=True)
     account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
     caption: Mapped[str] = mapped_column(Text, default="")
+    youtube_heading: Mapped[str] = mapped_column(String(100), default="")
     # approval -> scheduled -> publishing -> published | draft | failed | skipped
     status: Mapped[str] = mapped_column(String(16), default="scheduled", index=True)
     scheduled_at: Mapped[int] = mapped_column(Integer, default=0, index=True)
@@ -215,6 +216,9 @@ class Post(Base):
     error: Mapped[str] = mapped_column(Text, default="")
     remote_url: Mapped[str] = mapped_column(String(500), default="")
     needs_review: Mapped[bool] = mapped_column(Boolean, default=False)
+    tiktok_publish_id: Mapped[str] = mapped_column(String(160), default="")
+    tiktok_check_at: Mapped[int] = mapped_column(Integer, default=0)
+    tiktok_check_until: Mapped[int] = mapped_column(Integer, default=0)
     debug_shot: Mapped[str] = mapped_column(String(500), default="")
     views: Mapped[int] = mapped_column(Integer, default=0)
     likes: Mapped[int] = mapped_column(Integer, default=0)

@@ -154,6 +154,22 @@ def creator_info(account) -> dict:
     return _post(_access_token(account), "/v2/post/publish/creator_info/query/", {})
 
 
+def publish_status(account, publish_id: str) -> dict:
+    return _post(_access_token(account), "/v2/post/publish/status/fetch/", {"publish_id": publish_id})
+
+
+def status_result(status: dict, publish_id: str) -> Result | None:
+    state = status.get("status")
+    if state not in ("PUBLISH_COMPLETE", "SEND_TO_USER_INBOX"):
+        return None
+    ids = status.get("publicaly_available_post_id") or status.get("publicly_available_post_id") or []
+    draft = state == "SEND_TO_USER_INBOX"
+    return Result(url=f"https://www.tiktok.com/video/{ids[0]}" if ids else "",
+                  remote_id=str(ids[0]) if ids else publish_id,
+                  note="in the TikTok inbox: publish it from the app" if draft else "",
+                  draft=draft)
+
+
 def publish(account, job: Job, *, inbox_only: bool = False) -> Result:
     token = _access_token(account)
     size = job.path.stat().st_size
@@ -175,8 +191,10 @@ def publish(account, job: Job, *, inbox_only: bool = False) -> Result:
     else:
         data = _post(token, "/v2/post/publish/inbox/video/init/", {"source_info": source})
     publish_id, upload_url = data.get("publish_id"), data.get("upload_url")
+    if publish_id and job.on_tiktok_submit:
+        job.on_tiktok_submit(publish_id)
     if not publish_id or not upload_url:
-        raise UploadError("TikTok API gave no upload address")
+        raise UploadError("TikTok API gave no upload address", uncertain=bool(publish_id))
     try:
         _upload_file(upload_url, job.path, size, chunk, count)
     except UploadError as e:
@@ -195,13 +213,9 @@ def publish(account, job: Job, *, inbox_only: bool = False) -> Result:
         if inbox_only and status == "PUBLISH_COMPLETE":
             raise UploadError("TikTok did not confirm an inbox draft. Check TikTok before retrying.",
                               uncertain=True)
-        if status in ("PUBLISH_COMPLETE", "SEND_TO_USER_INBOX"):
-            ids = st.get("publicaly_available_post_id") or st.get("publicly_available_post_id") or []
-            url = f"https://www.tiktok.com/video/{ids[0]}" if ids else ""
-            note = "in the TikTok inbox: publish it from the app" if status == "SEND_TO_USER_INBOX" \
-                else ("private until the app is audited" if not ids else "")
-            return Result(url=url, remote_id=str(ids[0]) if ids else publish_id, note=note,
-                          draft=status == "SEND_TO_USER_INBOX")
+        result = status_result(st, publish_id)
+        if result:
+            return result
     raise UploadError(f"TikTok did not confirm the upload ({status or 'no status'}). "
                       "Check TikTok before retrying.", uncertain=True)
 
