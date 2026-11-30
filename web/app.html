@@ -217,9 +217,12 @@ button.item:active { background: var(--panel-2); }
 
 /* remote browser */
 .remote { position: fixed; inset: 0; z-index: 60; background: #000; display: flex; flex-direction: column; }
-.remote .screen { flex: 1; display: grid; place-items: center; overflow: hidden; position: relative; touch-action: none; }
+.remote .screen { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; position: relative; touch-action: none; }
 .remote img { max-width: 100%; max-height: 100%; user-select: none; -webkit-user-drag: none; display: block; }
-.remote .tools { display: flex; gap: 6px; padding: 8px; background: #0f0f12; border-top: 1px solid #222228; flex-wrap: wrap; }
+.remote .tools { display: flex; gap: 6px; padding: 8px; padding-bottom: max(8px, env(safe-area-inset-bottom)); background: #0f0f12; border-top: 1px solid #222228; flex-wrap: wrap; }
+.remote .login-input { display: flex; gap: 6px; width: 100%; }
+.remote .login-input input { min-width: 0; font-size: 16px; }
+.remote .login-status { color: #ededf0; font: inherit; padding: 8px 12px; margin: 0; }
 .remote .tools input { flex: 1 1 140px; min-height: 40px; border-radius: 10px; border: 1px solid #2e2e36; background: #050506; color: #f1f1ee; padding: 0 12px; }
 .remote .tools .btn { min-height: 40px; padding: 0 12px; color: #f1f1ee; background: #16161a; border-color: #2e2e36; }
 .remote .tools .btn.primary { background: var(--accent); color: var(--accent-ink); }
@@ -327,6 +330,9 @@ ru: {
   air: "Эфир", channels: "Каналы", queue: "Очередь", accounts: "Аккаунты", more: "Ещё",
   next_post: "Следующая публикация", nothing_next: "В расписании пусто", in: "через", now: "сейчас",
   approval: "Одобрить", scheduled: "В плане", published: "Вышло", failed: "Ошибки",
+  draft: "Черновики", status_draft: "во входящих TikTok", st_checking: "проверяем вход",
+  login_hint: "Нажми на поле на экране и введи данные ниже. После входа сессия сохранится автоматически.",
+  login_saved: "Сессия сохранена. Проверяем аккаунт.",
   today_rail: "Ближайшие", recent: "Последние", processing: "Монтирую", publishing: "Публикую",
   paused_all: "Всё на паузе", pause: "Пауза", resume: "Продолжить",
   new_channel: "Новый канал", no_channels: "Каналов пока нет", no_channels_hint: "Канал — это откуда брать видео и в какие аккаунты выкладывать.",
@@ -445,6 +451,9 @@ en: {
   air: "On air", channels: "Channels", queue: "Queue", accounts: "Accounts", more: "More",
   next_post: "Next post", nothing_next: "Nothing scheduled", in: "in", now: "now",
   approval: "Approve", scheduled: "Scheduled", published: "Published", failed: "Failed",
+  draft: "Drafts", status_draft: "in TikTok inbox", st_checking: "checking sign-in",
+  login_hint: "Tap a field on the screen and enter the text below. Your session is saved after you sign in.",
+  login_saved: "Session saved. Checking the account.",
   today_rail: "Coming up", recent: "Latest", processing: "Editing", publishing: "Publishing",
   paused_all: "Everything is paused", pause: "Pause", resume: "Resume",
   new_channel: "New channel", no_channels: "No channels yet", no_channels_hint: "A channel says where videos come from and which accounts they go to.",
@@ -568,7 +577,7 @@ async function api(path, opts = {}) {
   let body = opts.body;
   if (body && !(body instanceof FormData) && typeof body !== "string") { body = JSON.stringify(body); headers["Content-Type"] = "application/json"; }
   const r = await fetch(path, {method: opts.method || (body ? "POST" : "GET"), headers, body});
-  if (opts.raw) { if (!r.ok) throw new Error((await r.text()) || r.status); return r; }
+  if (opts.raw && r.ok) return r;
   let data = null; try { data = await r.json(); } catch (e) {}
   if (!r.ok) { const msg = data && (data.detail || data.message) || ("HTTP " + r.status); const err = new Error(typeof msg === "string" ? msg : JSON.stringify(msg)); err.status = r.status; throw err; }
   return data;
@@ -848,7 +857,7 @@ const winRow = (w) => { const [a, b] = String(w).split("-"); return `<div class=
 
 /* ---------------------------------------------------------------- queue */
 async function viewQueue() {
-  const tabs = [["approval", t("approval")], ["scheduled", t("scheduled")], ["published", t("published")], ["failed", t("failed")]];
+  const tabs = [["approval", t("approval")], ["scheduled", t("scheduled")], ["draft", t("draft")], ["published", t("published")], ["failed", t("failed")]];
   setView(`<div class="wrap"><div class="row"><h1 class="grow">${t("queue")}</h1>${pchip()}</div><div style="margin-top:14px">${seg("qtab", S.qtab, tabs)}</div><div id="qlist"><div class="skeleton"></div><div class="skeleton"></div></div></div>`);
   let posts = [], items = [];
   try {
@@ -1067,56 +1076,133 @@ async function remoteLogin(id, btn) {
   busy(btn, true); let s;
   try { s = await api(`/api/app/accounts/${id}/login`, {body: {}}); } catch (e) { busy(btn, false); return fail(e); }
   busy(btn, false);
-  const box = document.createElement("div"); box.className = "remote";
-  box.innerHTML = `<div class="url mono ellipsis" id="rurl">…</div><div class="screen" id="rscr"><img id="rimg" alt=""></div>
-    <div class="tools"><input id="rtxt" placeholder="${t("type_here")}" autocomplete="off" autocapitalize="off"><button class="btn" data-r="type">${t("send")}</button>
+  const box = document.createElement("div");
+  box.className = "remote";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-label", t("sign_in"));
+  box.innerHTML = `<div class="url mono ellipsis" id="rurl">…</div>
+    <div class="screen"><img id="rimg" alt="${t("sign_in")}"></div>
+    <p class="small login-status" role="status">${t("login_hint")}</p>
+    <div class="tools">
+      <form class="login-input"><input id="rtxt" type="password" placeholder="${t("type_here")}" aria-label="${t("type_here")}" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="btn" type="submit">${t("send")}</button></form>
       <button class="btn" data-r="Enter" aria-label="Enter">${icon("enter", "s")}</button><button class="btn" data-r="Backspace" aria-label="Backspace">${icon("del", "s")}</button>
-      <button class="btn" data-r="up" aria-label="up">${icon("up", "s")}</button><button class="btn" data-r="down" aria-label="down">${icon("down", "s")}</button>
-      <button class="btn" data-r="back" aria-label="back">${icon("back", "s")}</button><button class="btn" data-r="cancel">${t("cancel")}</button><button class="btn primary" data-r="finish">${t("done")}</button></div>`;
+      <button class="btn" data-r="up" aria-label="↑">${icon("up", "s")}</button><button class="btn" data-r="down" aria-label="↓">${icon("down", "s")}</button>
+      <button class="btn" data-r="back" aria-label="Back">${icon("back", "s")}</button><button class="btn" data-r="cancel">${t("cancel")}</button><button class="btn primary" data-r="finish">${t("done")}</button>
+    </div>`;
   document.body.appendChild(box);
-  const img = $("#rimg", box); let alive = true, start = null, pending = false;
+  const img = $("#rimg", box), input = $("#rtxt", box);
+  let alive = true, start = null, acting = false, finishing = false, frameUrl = "";
   const cmd = (c, body = {}) => api(`/api/app/login/${s.sid}/${c}`, {body});
-  async function loop() {
-    while (alive) {
-      try { const r = await api(`/api/app/login/${s.sid}/frame`, {raw: true}); const blob = await r.blob(); const url = URL.createObjectURL(blob);
-        img.onload = () => URL.revokeObjectURL(url); img.src = url; $("#rurl", box).textContent = r.headers.get("X-Page-Url") || ""; }
-      catch (e) { if (alive) { toast(e.message, true); close(); } return; }
-      await new Promise(r => setTimeout(r, pending ? 150 : 650));
+  function close() {
+    alive = false;
+    input.value = "";
+    URL.revokeObjectURL(frameUrl);
+    box.remove();
+  }
+  async function finish() {
+    if (finishing) return;
+    finishing = true;
+    try {
+      await cmd("finish");
+      close();
+      toast(t("login_saved"));
+      closeSheet();
+      await viewAccounts();
+      for (let i = 0; i < 20 && S.tab === "accounts"; i++) {
+        if (S.accounts.find(account => account.id === id)?.status !== "checking") break;
+        await new Promise(resolve => setTimeout(resolve, 3000));
+        if (S.tab !== "accounts") break;
+        const accounts = await api("/api/app/accounts");
+        if (accounts.find(account => account.id === id)?.status !== "checking") {
+          await viewAccounts();
+          break;
+        }
+      }
+    } finally {
+      finishing = false;
     }
   }
-  // Ask the server every few seconds whether the cookies for a signed-in
-  // session have arrived. When yes, the backend has already saved the
-  // storage state on its own — we just close the window.
-  (async () => {
+  async function loop() {
+    let errors = 0, lastStatus = 0;
     while (alive) {
-      await new Promise(r => setTimeout(r, 2500));
-      if (!alive) return;
       try {
-        const r = await cmd("status");
-        if (r && r.result && r.result.auto_saved) {
-          close(); toast(t("saved"));
-          try { closeSheet(); } catch (_) {}
-          S.accounts = await api("/api/app/accounts"); viewAccounts();
+        const response = await api(`/api/app/login/${s.sid}/frame`, {raw: true});
+        const frame = await response.blob();
+        if (!alive) return;
+        URL.revokeObjectURL(frameUrl);
+        frameUrl = URL.createObjectURL(frame);
+        img.src = frameUrl;
+        $("#rurl", box).textContent = response.headers.get("X-Page-Host") || "";
+        if (!acting && !finishing && Date.now() - lastStatus > 1800) {
+          lastStatus = Date.now();
+          const status = await cmd("status");
+          if (alive && status.result?.auto_saved) await finish();
+        }
+        errors = 0;
+      } catch (err) {
+        if (!alive) return;
+        if (finishing) continue;
+        if ([401, 403, 404, 410].includes(err.status) || ++errors >= 3) {
+          cmd("cancel").catch(() => {});
+          close();
+          fail(err);
           return;
         }
-      } catch (_) { /* keep polling */ }
+      }
+      await new Promise(resolve => setTimeout(resolve, 480));
     }
-  })();
-  const rel = (e) => { const r = img.getBoundingClientRect(); const p = e.changedTouches ? e.changedTouches[0] : e; return {x: (p.clientX - r.left) / r.width, y: (p.clientY - r.top) / r.height}; };
-  img.addEventListener("pointerdown", (e) => { start = rel(e); });
-  img.addEventListener("pointerup", async (e) => { if (!start) return; const end = rel(e); const d = Math.hypot(end.x - start.x, end.y - start.y); pending = true;
-    try { if (d > 0.02) await cmd("drag", {x1: start.x, y1: start.y, x2: end.x, y2: end.y}); else await cmd("tap", start); } catch (err) { fail(err); } pending = false; start = null; });
-  function close() { alive = false; box.remove(); }
-  box.addEventListener("click", async (e) => {
-    const b = e.target.closest("[data-r]"); if (!b) return; const r = b.dataset.r;
+  }
+  function pos(event) {
+    const r = img.getBoundingClientRect();
+    const unit = n => Math.max(0, Math.min(1, n));
+    return {x: unit((event.clientX - r.left) / r.width), y: unit((event.clientY - r.top) / r.height)};
+  }
+  img.addEventListener("pointerdown", event => {
+    if (!img.naturalWidth || acting || finishing) return;
+    start = pos(event);
+    img.setPointerCapture(event.pointerId);
+  });
+  img.addEventListener("pointercancel", () => { start = null; });
+  img.addEventListener("pointerup", async event => {
+    if (!start) return;
+    const from = start, to = pos(event);
+    start = null;
+    acting = true;
     try {
-      if (r === "type") { const v = $("#rtxt", box).value; if (v) { await cmd("type", {text: v}); $("#rtxt", box).value = ""; } }
-      else if (r === "Enter" || r === "Backspace") await cmd("key", {key: r});
-      else if (r === "up" || r === "down") await cmd("scroll", {dy: r === "up" ? -400 : 400});
-      else if (r === "back") await cmd("back");
-      else if (r === "cancel") { cmd("cancel").catch(() => {}); close(); }
-      else if (r === "finish") { busy(b, true); await cmd("finish"); close(); toast(t("saved")); closeSheet(); await viewAccounts(); api(`/api/app/accounts/${id}/check`, {body: {}}).then(viewAccounts).catch(() => {}); }
-    } catch (err) { busy(b, false); fail(err); }
+      if (Math.hypot(to.x - from.x, to.y - from.y) > 0.02)
+        await cmd("drag", {x1: from.x, y1: from.y, x2: to.x, y2: to.y});
+      else {
+        await cmd("tap", from);
+        input.focus({preventScroll: true});
+      }
+    } catch (err) { fail(err); }
+    finally { acting = false; }
+  });
+  $(".login-input", box).onsubmit = async event => {
+    event.preventDefault();
+    if (acting || finishing) return;
+    acting = true;
+    const value = input.value;
+    input.value = "";
+    try {
+      if (value) await cmd("type", {text: value});
+      else await cmd("key", {key: "Enter"});
+    } catch (err) { fail(err); }
+    finally { acting = false; }
+  };
+  box.addEventListener("click", async event => {
+    const button = event.target.closest("[data-r]");
+    if (!button || acting || finishing) return;
+    const action = button.dataset.r;
+    acting = true;
+    try {
+      if (action === "Enter" || action === "Backspace") await cmd("key", {key: action});
+      else if (action === "up" || action === "down") await cmd("scroll", {dy: action === "up" ? -400 : 400});
+      else if (action === "back") await cmd("back");
+      else if (action === "cancel") { await cmd("cancel"); close(); }
+      else if (action === "finish") { busy(button, true); await finish(); }
+    } catch (err) { busy(button, false); fail(err); }
+    finally { acting = false; }
   });
   loop();
 }

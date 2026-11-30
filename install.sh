@@ -3,7 +3,7 @@
 #  ShortsRelay — установка и управление / install and manage
 #
 #  Установка одной командой (Ubuntu/Debian, от root):
-#    bash <(curl -fsSL https://raw.githubusercontent.com/WWS909/shortsrelay/main/install.sh)
+#    bash <(curl -fsSL https://raw.githubusercontent.com/WWS909/ClipFlow/main/install.sh)
 #
 #  Установщик спросит токен бота, твой Telegram ID и как открыть сервис
 #  снаружи (временный адрес Cloudflare без домена, свой домен или уже

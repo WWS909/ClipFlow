@@ -1,4 +1,4 @@
-# ShortsRelay
+# ClipFlow
 
 [Русский](README.md)
 
@@ -65,7 +65,7 @@ solving captchas.
 Ubuntu/Debian, as root, 2 GB RAM (4 GB with subtitles):
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/WWS909/shortsrelay/main/install.sh) --en
+bash <(curl -fsSL https://raw.githubusercontent.com/WWS909/ClipFlow/main/install.sh) --en
 ```
 
 Then open the bot → Start → the **ShortsRelay** button. On the server: `shortsrelay`.

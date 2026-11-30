@@ -107,10 +107,13 @@ def new_profile_id(user: dict, db: Session) -> int:
 
 
 # ------------------------------------------------------------------ views
-def account_view(a: Account) -> dict:
+def account_view(a: Account, *, include_proxy: bool = True) -> dict:
+    opts = dict(a.options or {})
+    if not include_proxy:
+        opts.pop("proxy_pool", None)
     return {"id": a.id, "profile_id": a.profile_id, "platform": a.platform, "method": a.method, "name": a.name, "handle": a.handle,
-            "proxy": a.proxy, "status": a.status, "status_note": a.status_note, "checked_at": a.checked_at,
-            "paused": a.paused, "options": a.options or {}, "signed": browser.has_session(a.id)
+            "proxy": a.proxy if include_proxy else "", "status": a.status, "status_note": a.status_note, "checked_at": a.checked_at,
+            "paused": a.paused, "options": opts, "signed": browser.has_session(a.id)
             if a.method == "web" else bool((a.api or {}).get("access_token")),
             "api_mode": (a.api or {}).get("mode", "inbox"), "api_privacy": (a.api or {}).get("privacy", ""),
             "cooldown_until": a.cooldown_until if safety.cooling(a) else 0, "fails": a.fails,
@@ -439,7 +442,7 @@ def posts(status: str = "", channel: int = 0, limit: int = Query(60, le=200),
         q = q.where(Post.channel_id == channel)
     if status in ("scheduled", "approval", "approval,scheduled"):
         q = q.order_by(Post.status, Post.scheduled_at, Post.id)
-    elif status == "published":
+    elif status in ("published", "draft"):
         q = q.order_by(Post.published_at.desc())
     else:
         q = q.order_by(Post.id.desc())
@@ -520,7 +523,7 @@ def _apply_account(a: Account, body: AccountIn) -> None:
         reach_min = max(0, min(100000, int(body.options.get("reach_min") or safety.REACH_MIN_VIEWS)))
     except (TypeError, ValueError):
         reach_min = safety.REACH_MIN_VIEWS
-    a.options = {"own_brand": bool(body.options.get("own_brand")), "per_day": cap, "warmup": warm,
+    a.options = {**old, "own_brand": bool(body.options.get("own_brand")), "per_day": cap, "warmup": warm,
                  "warmup_start": (old.get("warmup_start") if old.get("warmup") else 0) or (now() if warm else 0),
                  "pause_on_low_reach": bool(body.options.get("pause_on_low_reach")), "reach_min": reach_min,
                  "low_reach": bool(old.get("low_reach"))}
@@ -533,7 +536,7 @@ def _apply_account(a: Account, body: AccountIn) -> None:
 @router.get("/api/app/accounts")
 def accounts(user: dict = Depends(viewer), db: Session = Depends(get_db)):
     q = scoped(select(Account).order_by(Account.id), Account.profile_id, user)
-    return [account_view(a) for a in db.scalars(q).all()]
+    return [account_view(a, include_proxy=auth.allowed(user["_role"], "admin")) for a in db.scalars(q).all()]
 
 
 @router.post("/api/app/accounts")
@@ -732,45 +735,51 @@ async def account_login(aid: int, user: dict = Depends(admin), db: Session = Dep
     a = own(user, db.get(Account, aid))
     if a.method != "web":
         raise HTTPException(400, "this account uses the API")
+    if not env.https:
+        raise HTTPException(400, "HTTPS is required for sign-in")
     try:
-        s = await asyncio.to_thread(browser.start_login, a)
+        s = await asyncio.to_thread(browser.start_login, a, int(user["id"]))
     except browser.BrowserError as e:
         raise HTTPException(400, str(e))
     return {"sid": s.id, "width": browser.LOGIN_VIEWPORT["width"], "height": browser.LOGIN_VIEWPORT["height"]}
 
 
 @router.get("/api/app/login/{sid}/frame")
-async def login_frame(sid: str, user: dict = Depends(admin)):
+async def login_frame(sid: str, user: dict = Depends(admin), db: Session = Depends(get_db)):
     try:
-        s = browser.get_login(sid)
+        s = browser.get_login(sid, int(user["id"]))
+        own(user, db.get(Account, s.account_id))
         data = await asyncio.to_thread(s.call, "frame", 15)
     except browser.BrowserError as e:
         raise HTTPException(410, str(e))
     return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store",
-                                                            "X-Page-Url": s.url[:300]})
+                                                            "X-Page-Host": s.url[:300]})
 
 
 @router.post("/api/app/login/{sid}/{cmd}")
 async def login_cmd(sid: str, cmd: str, request: Request, user: dict = Depends(admin),
                     db: Session = Depends(get_db)):
-    if cmd not in ("tap", "drag", "scroll", "type", "key", "back", "status", "finish", "cancel", "goto"):
+    params = {"tap": ("x", "y"), "drag": ("x1", "y1", "x2", "y2"), "scroll": ("dy",),
+              "type": ("text",), "key": ("key",), "back": (), "status": (), "finish": (), "cancel": ()}
+    if cmd not in params:
         raise HTTPException(400, "unknown command")
     try:
         body = await request.json()
     except ValueError:
         body = {}
+    args = {key: body[key] for key in params[cmd] if key in body} if isinstance(body, dict) else {}
     try:
-        s = browser.get_login(sid)
-        res = await asyncio.to_thread(s.call, cmd, 30, **(body if isinstance(body, dict) else {}))
+        s = browser.get_login(sid, int(user["id"]))
+        own(user, db.get(Account, s.account_id))
+        res = await asyncio.to_thread(s.call, cmd, 30, **args)
     except browser.BrowserError as e:
         raise HTTPException(400, str(e))
-    saved_now = cmd == "finish" or (cmd == "status" and isinstance(res, dict)
-                                     and res.get("auto_saved")
-                                     and not getattr(s, "_notified_save", False))
+    saved_now = not getattr(s, "_notified_save", False) and (
+        cmd == "finish" or (cmd == "status" and isinstance(res, dict) and res.get("auto_saved")))
     if saved_now:
         a = db.get(Account, s.account_id)
         if a is not None:
-            a.status, a.status_note = "new", "signed in — checking"
+            a.status, a.status_note = "checking", "signed in — checking"
             db.commit()
             core.event(db, f"{pipeline._account_label(a)}: signed in from the app", "ok")
             s._notified_save = True
@@ -785,7 +794,10 @@ async def login_cmd(sid: str, cmd: str, request: Request, user: dict = Depends(a
                         try:
                             jobs.check_account(sdb, acc)
                         except Exception as e:  # noqa: BLE001
-                            core.log.warning("post-login check failed: %s", e)
+                            sdb.rollback()
+                            acc.status, acc.status_note = "error", "account check failed"
+                            sdb.commit()
+                            core.log.warning("post-login check failed: %s", type(e).__name__)
             threading.Thread(target=_check_bg, args=(a.id,),
                              name=f"post-login-check-{a.id}", daemon=True).start()
     return {"ok": True, "result": res if isinstance(res, (dict, bool)) else True}

@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 import shutil
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import select
@@ -25,6 +26,8 @@ from .config import settings as env
 from .models import Account, Asset, Channel, Clip, Item, Post, Preset, now
 
 PLATFORM_LIMITS = {"tiktok": 2200, "youtube": 5000}
+SENT_STATUSES = ("published", "draft")
+UNAVAILABLE_ACCOUNTS = ("expired", "checking", "error")
 _busy = {"process": False, "publish": False}
 
 
@@ -287,7 +290,7 @@ def already_on(db: Session, account_id: int, source_vid: str, part: int, item_id
         return False
     return db.scalar(select(Post.id).join(Clip, Post.clip_id == Clip.id).join(Item, Clip.item_id == Item.id).where(
         Post.account_id == account_id, Item.source_vid == source_vid, Item.id != item_id,
-        Clip.part == part, Post.status.in_(("approval", "scheduled", "publishing", "published"))).limit(1)) is not None
+        Clip.part == part, Post.status.in_(("approval", "scheduled", "publishing", *SENT_STATUSES))).limit(1)) is not None
 
 
 def account_schedule(ch: Channel | None, acc: Account | None) -> dict:
@@ -299,7 +302,7 @@ def account_schedule(ch: Channel | None, acc: Account | None) -> dict:
                         safety.warmup_cap(acc)) if c]
     cap = min(caps) if caps else 0
     if cap:
-        cur = int(sched.get("per_day") or 0)
+        cur = int(sched.get("per_day", scheduler.DEFAULT["per_day"]) or 0)
         sched["per_day"] = min(cur, cap) if cur else cap
     return sched
 
@@ -309,14 +312,14 @@ def schedule_post(db: Session, post: Post, ch: Channel | None = None, at: int = 
     if at:
         post.scheduled_at = at
     else:
-        taken = [p.scheduled_at or p.published_at for p in db.scalars(
+        taken = [p.published_at or p.scheduled_at for p in db.scalars(
             select(Post).where(Post.account_id == post.account_id, Post.id != post.id,
-                               Post.status.in_(("scheduled", "publishing", "published")),
+                               Post.status.in_(("scheduled", "publishing", *SENT_STATUSES)),
                                Post.scheduled_at > now() - 2 * 86400)).all()]
         # parts of one video go out in order: never before the previous part
         prev = db.scalar(select(Post.scheduled_at).join(Clip).where(
             Post.account_id == post.account_id, Clip.item_id == post.clip.item_id,
-            Clip.part < post.clip.part, Post.status.in_(("scheduled", "publishing", "published")))
+            Clip.part < post.clip.part, Post.status.in_(("scheduled", "publishing", *SENT_STATUSES)))
             .order_by(Post.scheduled_at.desc()).limit(1))
         from . import safety
         after = max(now() + 60, (prev or 0) + 60)
@@ -407,7 +410,10 @@ def set_caption(db: Session, clip_id: int, caption: str) -> int:
 
 # ------------------------------------------------------------------ publish
 def publish_post(db: Session, post: Post) -> bool:
-    from . import uploaders
+    from . import browser, safety, uploaders
+    db.refresh(post)
+    if post.status != "scheduled":
+        return False
     acc = db.get(Account, post.account_id)
     ch = db.get(Channel, post.channel_id)
     clip = db.get(Clip, post.clip_id)
@@ -416,6 +422,12 @@ def publish_post(db: Session, post: Post) -> bool:
         post.status = "failed"
         post.error = "the file or the account is gone"
         db.commit()
+        return False
+    db.refresh(acc)
+    if (acc.paused or acc.status in UNAVAILABLE_ACCOUNTS or safety.cooling(acc)
+            or browser.login_in_progress(acc.id)):
+        return False
+    if defer_for_posting_limits(db, post, ch, acc):
         return False
     post.status = "publishing"
     post.attempts += 1
@@ -447,31 +459,16 @@ def publish_post(db: Session, post: Post) -> bool:
         db.commit()
         return False
     except uploaders.UploadError as e:
-        from . import safety
         post.error = str(e)[:1000]
         post.debug_shot = e.shot or ""
         max_attempts = core.get_int(db, "max_attempts", 3)
-        # Proxy-shaped errors: swap to the next proxy in the pool and
-        # retry quickly, instead of blaming the account.
-        if safety.looks_like_proxy_error(post.error):
-            new_proxy = safety.rotate_proxy(db, acc)
-            if new_proxy:
-                post.attempts = max(0, post.attempts - 1)
-                post.status = "scheduled"
-                post.scheduled_at = now() + 120
-                core.event(db, f"{_account_label(acc)}: proxy switched after "
-                           f"error, retrying", "warn", post.channel_id, post.id)
-                db.commit()
-                return False
-        if safety.on_failure(db, acc, post.error, e.shot):
-            post.attempts = max(0, post.attempts - 1)         # the pause is not the post's fault
-            post.status = "scheduled"
-            post.scheduled_at = acc.cooldown_until + 600
-            db.commit()
-            return False
+        cooled = safety.on_failure(db, acc, post.error, e.shot)
+        if cooled and e.retry and (safety.COOL_WORDS.search(post.error) or acc.paused):
+            post.attempts = max(0, post.attempts - 1)
         if e.retry and post.attempts < max_attempts:
             post.status = "scheduled"
-            post.scheduled_at = now() + 900 * post.attempts
+            post.scheduled_at = max(now() + 900 * post.attempts,
+                                    acc.cooldown_until + 600 if cooled else 0)
             core.event(db, f"{_account_label(acc)}: try {post.attempts} failed — {post.error[:200]}",
                        "warn", post.channel_id, post.id)
         else:
@@ -483,7 +480,7 @@ def publish_post(db: Session, post: Post) -> bool:
                 profile_id=acc.profile_id)
         db.commit()
         return False
-    post.status = "published"
+    post.status = "draft" if res.draft else "published"
     post.published_at = now()
     post.remote_url = res.url
     post.error = res.note
@@ -492,14 +489,37 @@ def publish_post(db: Session, post: Post) -> bool:
     db.commit()
     # Each clean post shrinks the backoff a step; a flaky day doesn't
     # leave the account on a day-long rest forever.
-    from . import safety
     safety.on_success_reset_rests(db, acc)
-    core.event(db, f"{_account_label(acc)}: published {res.url}".strip(), "ok", post.channel_id, post.id)
-    if ch is not None and core.get(db, "notify_published") == "1":
-        tg.to_channel(db, ch, core.t(lang, "published", account=_e(_account_label(acc)),
+    event = "draft sent" if res.draft else f"published {res.url}".strip()
+    core.event(db, f"{_account_label(acc)}: {event}", "ok", post.channel_id, post.id)
+    if ch is not None and (res.draft or core.get(db, "notify_published") == "1"):
+        tg.to_channel(db, ch, core.t(lang, "draft_sent" if res.draft else "published", account=_e(_account_label(acc)),
                                      url=res.url or _e(res.note)))
     if shot.exists():
         shot.unlink(missing_ok=True)
+    return True
+
+
+def defer_for_posting_limits(db: Session, post: Post, ch: Channel | None, acc: Account) -> bool:
+    schedule = account_schedule(ch, acc)
+    limits = scheduler.normalized(schedule)
+    ts = now()
+    tz = core.tz(db)
+    local = datetime.fromtimestamp(ts, tz)
+    midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    gap = limits["gap"] * 60
+    recent = list(db.scalars(select(Post.published_at).where(
+        Post.account_id == acc.id, Post.status.in_(SENT_STATUSES),
+        Post.published_at >= min(int(midnight.timestamp()), ts - gap)
+    )).all())
+    today = sum(stamp >= midnight.timestamp() for stamp in recent)
+    after = max(ts, max(recent, default=0) + gap)
+    if limits["per_day"] and today >= limits["per_day"]:
+        after = max(after, int((midnight + timedelta(days=1)).timestamp()))
+    if after <= ts:
+        return False
+    post.scheduled_at = scheduler.next_slot(schedule, recent, after, tz, seed=post.id)
+    db.commit()
     return True
 
 
@@ -508,7 +528,7 @@ def due_posts(db: Session) -> list[Post]:
     signed-out account does not hold up the others)."""
     return list(db.scalars(select(Post).join(Account, Post.account_id == Account.id).where(
         Post.status == "scheduled", Post.scheduled_at <= now(),
-        Account.paused.is_(False), Account.status != "expired", Account.cooldown_until <= now())
+        Account.paused.is_(False), Account.status.not_in(UNAVAILABLE_ACCOUNTS), Account.cooldown_until <= now())
         .order_by(Post.scheduled_at).limit(20)).all())
 
 
@@ -519,12 +539,17 @@ def next_item(db: Session) -> Item | None:
 
 
 def recover(db: Session) -> None:
-    """After a restart: work that was cut off goes back to the queue."""
+    """Retry interrupted local work. A remote submission may already exist."""
     for item in db.scalars(select(Item).where(Item.status.in_(("downloading", "processing")))).all():
         item.status = "new"
     for post in db.scalars(select(Post).where(Post.status == "publishing")).all():
-        post.status = "scheduled"
-        post.scheduled_at = now() + 120
+        post.status = "failed"
+        post.error = "Publishing was interrupted. Check the platform before retrying."
+    for post in db.scalars(select(Post).where(Post.status == "published", Post.remote_url == "",
+                                             Post.error == "in the TikTok inbox: publish it from the app")).all():
+        post.status = "draft"
+    for acc in db.scalars(select(Account).where(Account.status == "checking")).all():
+        acc.status, acc.status_note = "error", "Check the account to confirm the saved session"
     db.commit()
 
 

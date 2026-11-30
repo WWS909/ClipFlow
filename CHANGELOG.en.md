@@ -1,5 +1,11 @@
 # Changes
 
+## 0.3.6 — 2026-11-30
+- The Mini App saves the browser session after sign-in. Cancelling preserves the previous session. Only the Telegram user who opened the sign-in window can access it.
+- The queue checks account pauses, daily limits and time between uploads before sending a post. Account verification requests pause the queue until it is resumed manually.
+- TikTok inbox drafts have their own status. Check the platform before retrying an unconfirmed submission.
+- Install links now point to ClipFlow.
+
 ## 0.3.0 — 2026-11-16
 - Account safety: warm-up for new accounts (1 post a day the first week, 2 the second), a day's pause after several failures in a row or when the site asks to wait
 - Reach watch: when the last posts are almost unseen (a likely shadow ban) — a message, and a pause if chosen

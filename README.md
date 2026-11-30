@@ -1,4 +1,4 @@
-# ShortsRelay
+# ClipFlow
 
 [English](README.en.md)
 
@@ -101,7 +101,7 @@
 Ubuntu/Debian, от root, 2 ГБ памяти (4 ГБ с субтитрами):
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/WWS909/shortsrelay/main/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/WWS909/ClipFlow/main/install.sh)
 ```
 
 Установщик спросит:
@@ -142,7 +142,7 @@ YouTube иногда просит войти с адресов серверов.
 ## Ручная установка
 
 ```bash
-git clone https://github.com/WWS909/shortsrelay && cd shortsrelay
+git clone https://github.com/WWS909/ClipFlow && cd ClipFlow
 cp .env.example .env    # заполни BOT_TOKEN, OWNER_IDS, SECRET_KEY
 docker compose up -d --build
 ```

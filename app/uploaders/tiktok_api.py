@@ -104,16 +104,24 @@ def _post(token: str, path: str, payload: dict) -> dict:
         r = httpx.post(f"{API}{path}", json=payload, timeout=60,
                        headers={"Authorization": f"Bearer {token}",
                                 "Content-Type": "application/json; charset=UTF-8"})
-        body = r.json()
-    except (httpx.HTTPError, ValueError) as e:
+    except httpx.HTTPError as e:
         raise UploadError(f"TikTok API: {e.__class__.__name__}") from e
+    if r.status_code == 429:
+        raise UploadError("TikTok API: rate limit exceeded")
+    try:
+        body = r.json()
+    except ValueError as e:
+        raise UploadError(f"TikTok API: HTTP {r.status_code}") from e
     err = body.get("error") or {}
     code = err.get("code", "ok")
     if code not in ("ok", ""):
         if code in ("access_token_invalid", "scope_not_authorized"):
             raise SessionExpired(f"TikTok API: {code}")
-        retry = code in ("rate_limit_exceeded", "internal_error", "spam_risk_too_many_posts")
+        retry = code in ("rate_limit_exceeded", "internal_error", "spam_risk_too_many_posts",
+                         "spam_risk_too_many_pending_share", "reached_active_user_cap")
         raise UploadError(f"TikTok API: {code} {err.get('message', '')}".strip()[:300], retry=retry)
+    if not 200 <= r.status_code < 300:
+        raise UploadError(f"TikTok API: HTTP {r.status_code}", retry=r.status_code >= 500)
     return body.get("data") or {}
 
 
@@ -169,12 +177,18 @@ def publish(account, job: Job) -> Result:
     publish_id, upload_url = data.get("publish_id"), data.get("upload_url")
     if not publish_id or not upload_url:
         raise UploadError("TikTok API gave no upload address")
-    _upload_file(upload_url, job.path, size, chunk, count)
+    try:
+        _upload_file(upload_url, job.path, size, chunk, count)
+    except UploadError as e:
+        raise UploadError(f"{e}. Check TikTok before retrying.", retry=False) from e
     end = time.time() + 15 * 60
     status = ""
     while time.time() < end:
         time.sleep(6)
-        st = _post(token, "/v2/post/publish/status/fetch/", {"publish_id": publish_id})
+        try:
+            st = _post(token, "/v2/post/publish/status/fetch/", {"publish_id": publish_id})
+        except UploadError as e:
+            raise UploadError(f"{e}. Check TikTok before retrying.", retry=False) from e
         status = st.get("status", "")
         if status == "FAILED":
             raise UploadError("TikTok: " + str(st.get("fail_reason") or "failed"))
@@ -183,8 +197,10 @@ def publish(account, job: Job) -> Result:
             url = f"https://www.tiktok.com/video/{ids[0]}" if ids else ""
             note = "in the TikTok inbox: publish it from the app" if status == "SEND_TO_USER_INBOX" \
                 else ("private until the app is audited" if not ids else "")
-            return Result(url=url, remote_id=str(ids[0]) if ids else publish_id, note=note)
-    raise UploadError(f"TikTok did not finish processing ({status or 'no status'})")
+            return Result(url=url, remote_id=str(ids[0]) if ids else publish_id, note=note,
+                          draft=status == "SEND_TO_USER_INBOX")
+    raise UploadError(f"TikTok did not confirm the upload ({status or 'no status'}). "
+                      "Check TikTok before retrying.", retry=False)
 
 
 def check(account) -> tuple[bool, str]:

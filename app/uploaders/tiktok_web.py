@@ -16,6 +16,7 @@ import re
 import time
 
 from .. import browser as br
+from ..safety import REVIEW_WORDS
 from . import Job, Result, SessionExpired, UploadError, split_hashtags
 
 UPLOAD_URL = "https://www.tiktok.com/tiktokstudio/upload?lang=en"
@@ -54,10 +55,21 @@ IFRAME = 'iframe[data-tt="Upload_index_iframe"]'
 POST_BUTTONS = ['button[data-e2e="post_video_button"]',
                 'div.button-group button:has-text("Post")',
                 'button:has-text("Post"):not(:has-text("Posts"))']
-CONFIRM = ["Post now", "Post anyway", "Continue", "Got it"]
+CONFIRM = ["Post now"]
 DISMISS = ["Not now", "Decline optional cookies"]   # "split into parts?", cookie banner
-DONE_TEXT = re.compile(r"(your video has been (uploaded|posted)|video published|视频已发布|posted)", re.I)
-FAILED_TEXT = re.compile(r"(couldn.t upload|upload failed|try again later|video is too long)", re.I)
+DONE_TEXT = re.compile(r"(your video has been (uploaded|posted)|video published|视频已发布)", re.I)
+FAILED_TEXT = re.compile(r"(couldn.t upload|upload failed|try again later|video is too long|"
+                         r"too many attempts|rate limit exceeded)", re.I)
+
+
+def _check_restriction(page) -> None:
+    try:
+        body = page.locator("body").inner_text(timeout=2000)
+    except Exception:  # noqa: BLE001 — page may still be loading
+        return
+    match = REVIEW_WORDS.search(body or "")
+    if match:
+        raise UploadError("TikTok requires an account check: " + match.group(0))
 
 
 def _base(page):
@@ -149,6 +161,7 @@ def _disclose_own_brand(base) -> None:
 def _wait_uploaded(page, base, minutes: int = 12):
     end = time.time() + minutes * 60
     while time.time() < end:
+        _check_restriction(page)
         btn = _first_visible(base, POST_BUTTONS)
         if btn is not None:
             disabled = btn.get_attribute("disabled")
@@ -173,16 +186,17 @@ def _confirm_and_wait(page, base) -> None:
     while time.time() < end:
         if CONTENT_URL in page.url:
             return
+        _check_restriction(page)
         for label in CONFIRM:
             try:
-                b = base.get_by_role("button", name=label)
+                b = base.get_by_role("button", name=label, exact=True)
                 if b.count() and b.first.is_visible():
                     b.first.click()
                     time.sleep(1)
             except Exception:  # noqa: BLE001
                 pass
         try:
-            if page.get_by_text(DONE_TEXT).count():
+            if page.get_by_text(DONE_TEXT).first.is_visible():
                 return
         except Exception:  # noqa: BLE001
             pass
@@ -212,9 +226,11 @@ def publish(account, job: Job) -> Result:
     with sync_playwright() as pw:
         browser, ctx = br.open_context(pw, account)
         page = ctx.new_page()
+        submitted = False
         try:
             page.goto(UPLOAD_URL, wait_until="domcontentloaded", timeout=60000)
             page.wait_for_timeout(4000)
+            _check_restriction(page)
             if "/login" in page.url:
                 raise SessionExpired("TikTok asks to sign in again", _shot(page, job))
             base = _base(page)
@@ -224,6 +240,7 @@ def publish(account, job: Job) -> Result:
             except Exception:  # noqa: BLE001 — try the older address of the page
                 page.goto(FALLBACK_URL, wait_until="domcontentloaded", timeout=60000)
                 page.wait_for_timeout(3000)
+                _check_restriction(page)
                 if "/login" in page.url:
                     raise SessionExpired("TikTok asks to sign in again", _shot(page, job))
                 base = _base(page)
@@ -239,18 +256,24 @@ def publish(account, job: Job) -> Result:
             btn = _wait_uploaded(page, base)
             _dismiss(base)
             page.wait_for_timeout(1500)
+            _check_restriction(page)
+            submitted = True
             btn.click()
             _confirm_and_wait(page, base)
             url = _last_video_url(page)
-            ctx.storage_state(path=str(br.session_file(account.id)))
+            br.refresh_cookies(account, ctx)
             return Result(url=url, remote_id=(re.search(r"/video/(\d+)", url) or [None, ""])[1])
         except SessionExpired:
             raise
         except UploadError as e:
             e.shot = e.shot or _shot(page, job)
+            if submitted:
+                raise UploadError(f"{e}. Check TikTok before retrying.", e.shot, retry=False) from e
             raise
         except Exception as e:  # noqa: BLE001 — a selector changed, a timeout…
-            raise UploadError(str(e).splitlines()[0][:300], _shot(page, job)) from e
+            message = "TikTok submission was interrupted. Check TikTok before retrying." if submitted \
+                else str(e).splitlines()[0][:300]
+            raise UploadError(message, _shot(page, job), retry=not submitted) from e
         finally:
             browser.close()
 
@@ -353,7 +376,7 @@ def update_profile(account, *, nickname: str | None = None, bio: str | None = No
                 save.click()
                 page.wait_for_timeout(2500)
 
-            ctx.storage_state(path=str(br.session_file(account.id)))
+            br.refresh_cookies(account, ctx)
             return changes
         except SessionExpired:
             raise
@@ -392,9 +415,12 @@ def check(account) -> tuple[bool, str]:
             page = ctx.new_page()
             page.goto(UPLOAD_URL, wait_until="domcontentloaded", timeout=60000)
             page.wait_for_timeout(3000)
+            _check_restriction(page)
             if "/login" in page.url:
                 return False, "sign-in expired"
-            return True, ""
+            if _base(page).locator('input[type="file"]').count():
+                return True, ""
+            return False, "could not verify access to TikTok Studio"
         except Exception as e:  # noqa: BLE001
             return False, str(e).splitlines()[0][:200]
         finally:

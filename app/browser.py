@@ -23,9 +23,10 @@ import shutil
 import threading
 import time
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from urllib.parse import urlparse
 
-from . import core, safety, stealth
+from . import core, safety
 from .config import settings as env
 
 VIEWPORT = {"width": 1280, "height": 860}
@@ -65,32 +66,14 @@ def parse_proxy(value: str) -> dict | None:
     return out
 
 
-def launch_args(fp: dict | None = None) -> dict:
-    """Launch kwargs for Playwright.
-
-    Without a fingerprint: the plain-vanilla args kept for the sign-in flow
-    and anything that doesn't need stealth. With one: the automation flags
-    Chromium ships with by default are dropped and a few features that
-    make detection easier are disabled, and the window size matches the
-    fingerprint's screen so `window.outerWidth` lines up."""
-    stealth_args = []
-    ignore_default: list[str] = []
-    if fp is not None:
-        over = stealth.launch_overrides()
-        stealth_args = over.get("args_extra", [])
-        ignore_default = list(over.get("ignore_default_args", []))
-        stealth_args.append(f"--window-size={int(fp['screen_w'])},{int(fp['screen_h'])}")
+def launch_args() -> dict:
     args = {
         "headless": not env.browser_headful,
-        "args": ["--no-sandbox", "--disable-dev-shm-usage",
-                 f"--lang={(fp or {}).get('locale', 'en-US')}", *stealth_args],
+        "args": ["--no-sandbox", "--disable-dev-shm-usage"],
     }
-    if ignore_default:
-        args["ignore_default_args"] = ignore_default
     if env.browser_path:
         args["executable_path"] = env.browser_path
     return args
-
 
 class _Profile:
     """Closes the browser and frees the account's profile folder."""
@@ -117,63 +100,18 @@ def profile_dir(account_id: int) -> Path:
     return path
 
 
-def open_context(pw, account, *, fresh: bool = False, viewport: dict | None = None):
-    """(closer, context) for an account.
-
-    Every account has its own browser profile folder, kept between runs —
-    the same "device" signs in and publishes every time, the way a person's
-    own browser does, instead of a brand-new browser on every upload. One
-    run at a time per account; `fresh` starts the profile over (sign-in)."""
+def open_context(pw, account):
+    """Open the account's isolated browser profile for one operation at a time."""
     lock = _profile_locks.setdefault(int(account.id), threading.Lock())
     if not lock.acquire(timeout=600):
         raise BrowserError("the account's browser is busy")
+    ctx = None
     try:
-        folder = profile_dir(account.id)
-        if fresh:
-            shutil.rmtree(folder, ignore_errors=True)
-            folder.mkdir(parents=True, exist_ok=True)
-        # Peek into the saved cookies, if any, to lift the account's region
-        # (the `store-country-code` TikTok writes). That way a brand-new
-        # fingerprint is already stamped with the right timezone/locale on
-        # first open — not the server's generic one.
-        hint = None
+        ctx = pw.chromium.launch_persistent_context(
+            str(profile_dir(account.id)), proxy=parse_proxy(safety.active_proxy(account)),
+            viewport=VIEWPORT, accept_downloads=False, **launch_args())
         state = session_file(account.id)
         if state.exists():
-            try:
-                saved_cookies = json.loads(state.read_text()).get("cookies") or []
-                hint = stealth.region_hints_from_cookies(saved_cookies)
-            except (ValueError, OSError):
-                pass
-        # One fingerprint per account, saved next to its profile; built on
-        # first run and then stable, so the same "device" keeps publishing.
-        fp = stealth.load_or_make(folder, account.id,
-                                   tz=(hint or {}).get("timezone") or core.tz().key,
-                                   locale=(hint or {}).get("locale", ""))
-        want_view = viewport or {"width": fp["viewport_w"], "height": fp["viewport_h"]}
-        # sec-ch-ua headers that match the fingerprint's Chrome. Sites cross-
-        # check these against the UA; a mismatch is a bigger giveaway than
-        # a plain default Chromium UA.
-        major = fp["ua_major"]
-        ch_ua = (f'"Chromium";v="{major}", "Google Chrome";v="{major}", '
-                 f'"Not=A?Brand";v="99"')
-        extra_headers = {
-            "Accept-Language": ",".join(
-                (v if i == 0 else f"{v};q={max(0.1, 1 - i * 0.2):.1f}")
-                for i, v in enumerate(fp["languages"])),
-            "sec-ch-ua": ch_ua,
-            "sec-ch-ua-mobile": "?0",
-            "sec-ch-ua-platform": f'"{fp["ch_ua_platform"]}"',
-        }
-        ctx = pw.chromium.launch_persistent_context(
-            str(folder), proxy=parse_proxy(safety.active_proxy(account)),
-            viewport=want_view, screen={"width": fp["screen_w"], "height": fp["screen_h"]},
-            locale=fp["locale"], timezone_id=fp["timezone"],
-            user_agent=fp["ua"], extra_http_headers=extra_headers,
-            **launch_args(fp))
-        # Ran in every frame before any page script.
-        ctx.add_init_script(stealth.init_script(fp))
-        state = session_file(account.id)
-        if state.exists() and not fresh:
             try:
                 cookies = json.loads(state.read_text()).get("cookies") or []
                 if cookies:
@@ -182,17 +120,21 @@ def open_context(pw, account, *, fresh: bool = False, viewport: dict | None = No
                 pass
         ctx.set_default_timeout(30000)
         return _Profile(ctx, lock), ctx
-    except Exception as e:  # noqa: BLE001
-        lock.release()
-        raise BrowserError(f"browser did not start: {str(e)[:200]}") from e
-
+    except Exception as e:  # noqa: BLE001 — release the profile even if setup fails
+        if ctx is not None:
+            _Profile(ctx, lock).close()
+        else:
+            lock.release()
+        raise BrowserError(f"browser did not start ({type(e).__name__})") from e
 
 def has_session(account_id: int) -> bool:
     return session_file(account_id).exists()
 
 
 def signed_in(platform: str, cookies: list[dict]) -> bool:
-    names = {c.get("name") for c in cookies if platform_domain(platform) in (c.get("domain") or "")}
+    names = {c.get("name") for c in cookies
+             if on_platform(c.get("domain") or "", platform) and c.get("value")
+             and (c.get("expires", -1) <= 0 or c["expires"] > time.time())}
     if platform == "tiktok":
         return "sessionid" in names or "sessionid_ss" in names
     if platform == "youtube":
@@ -202,6 +144,30 @@ def signed_in(platform: str, cookies: list[dict]) -> bool:
 
 def platform_domain(platform: str) -> str:
     return {"tiktok": "tiktok.com", "youtube": "youtube.com"}.get(platform, "")
+
+
+def on_platform(host: str, platform: str) -> bool:
+    domain = platform_domain(platform)
+    host = host.lower().strip(".")
+    return bool(domain and (host == domain or host.endswith("." + domain)))
+
+
+def save_cookies(account_id: int, cookies: list[dict]) -> None:
+    path = session_file(account_id)
+    with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as tmp:
+        pending = Path(tmp.name)
+        try:
+            json.dump({"cookies": cookies, "origins": []}, tmp)
+            tmp.flush()
+            pending.replace(path)
+        finally:
+            pending.unlink(missing_ok=True)
+
+
+def refresh_cookies(account, ctx) -> None:
+    cookies = [c for c in ctx.cookies() if on_platform(c.get("domain") or "", account.platform)]
+    if signed_in(account.platform, cookies):
+        save_cookies(account.id, cookies)
 
 
 # ------------------------------------------------------------------ import
@@ -264,15 +230,12 @@ def parse_cookies(text: str) -> list[dict]:
 def import_cookies(account, text: str) -> int:
     cookies = parse_cookies(text)
     domain = platform_domain(account.platform)
-    own = [c for c in cookies if domain in c["domain"] or
-           (account.platform == "youtube" and "google." in c["domain"])]
+    own = [c for c in cookies if on_platform(c["domain"], account.platform)]
     if not own:
         raise BrowserError(f"the file has no cookies for {domain}")
     if not signed_in(account.platform, own):
         raise BrowserError(f"the cookies are not signed in to {domain}")
-    path = session_file(account.id)
-    path.write_text(json.dumps({"cookies": own, "origins": []}))
-    path.chmod(0o600)
+    save_cookies(account.id, own)
     return len(own)
 
 
@@ -280,13 +243,14 @@ def import_cookies(account, text: str) -> int:
 class RemoteSession:
     """One browser shown in the mini app. Commands run on its own thread."""
 
-    def __init__(self, account_id: int, platform: str, proxy: str):
+    def __init__(self, account_id: int, platform: str, proxy: str, user_id: int):
         self.id = secrets.token_urlsafe(12)
         self.account_id = account_id
         self.platform = platform
         self.proxy = proxy
-        self.q: queue.Queue = queue.Queue()
-        self.last_seen = time.time()
+        self.user_id = user_id
+        self.q: queue.Queue = queue.Queue(maxsize=8)
+        self.expires_at = time.monotonic() + SESSION_IDLE
         self.frame: bytes = b""
         self.url = ""
         self.closed = False
@@ -302,9 +266,11 @@ class RemoteSession:
     def call(self, cmd: str, timeout: float = 20, **kw):
         if self.closed:
             raise BrowserError(self.error or "the browser is closed")
-        self.last_seen = time.time()
         box: queue.Queue = queue.Queue()
-        self.q.put((cmd, kw, box))
+        try:
+            self.q.put_nowait((cmd, kw, box))
+        except queue.Full as e:
+            raise BrowserError("the browser is busy") from e
         try:
             ok, value = box.get(timeout=timeout)
         except queue.Empty as e:
@@ -315,7 +281,6 @@ class RemoteSession:
 
     # the browser thread ----------------------------------------------------
     def _run(self) -> None:
-        from types import SimpleNamespace
         try:
             from playwright.sync_api import sync_playwright
         except ImportError:
@@ -325,19 +290,20 @@ class RemoteSession:
             return
         try:
             with sync_playwright() as pw:
-                acc = SimpleNamespace(id=self.account_id, proxy=self.proxy)
-                browser, ctx = open_context(pw, acc, fresh=True, viewport=LOGIN_VIEWPORT)
+                browser = pw.chromium.launch(**launch_args())
                 try:
+                    ctx = browser.new_context(viewport=LOGIN_VIEWPORT, proxy=parse_proxy(self.proxy),
+                                              accept_downloads=False)
                     page = ctx.pages[0] if ctx.pages else ctx.new_page()
                     try:
                         page.goto(LOGIN_URLS.get(self.platform, "about:blank"),
                                   wait_until="domcontentloaded", timeout=45000)
                     except Exception as e:  # noqa: BLE001 — the page may still be usable
-                        core.log.warning("login page: %s", e)
+                        core.log.warning("login page: %s", type(e).__name__)
                     self.ready.set()
                     last_check = 0.0
                     while not self.closed:
-                        if time.time() - self.last_seen > SESSION_IDLE:
+                        if time.monotonic() >= self.expires_at:
                             break
                         try:
                             cmd, kw, box = self.q.get(timeout=0.5)
@@ -351,32 +317,28 @@ class RemoteSession:
                                 last_check = time.time()
                                 try:
                                     page = self._pick_page(ctx, page)
-                                    if signed_in(self.platform, ctx.cookies()):
-                                        path = session_file(self.account_id)
-                                        ctx.storage_state(path=str(path))
-                                        path.chmod(0o600)
-                                        self.auto_saved = True
-                                        core.log.info("remote login auto-saved for acc %s",
-                                                      self.account_id)
+                                    self._save_if_signed_in(ctx, page)
                                 except Exception as e:  # noqa: BLE001 — the loop must not die
-                                    core.log.debug("auto-save check failed: %s", e)
+                                    core.log.debug("auto-save check failed: %s", type(e).__name__)
                             continue
                         try:
                             page = self._pick_page(ctx, page)
                             box.put((True, self._do(ctx, page, cmd, kw)))
                         except Exception as e:  # noqa: BLE001
-                            box.put((False, str(e)[:300]))
+                            box.put((False, str(e) if isinstance(e, BrowserError)
+                                     else "the browser command failed"))
                         if self.closed:          # finish or cancel went through
                             break
                 finally:
-                    browser.close()              # also frees the account's profile
+                    browser.close()
         except Exception as e:  # noqa: BLE001
-            self.error = str(e)[:300]
-            core.log.warning("remote browser: %s", e)
+            self.error = "the sign-in browser could not start"
+            core.log.warning("remote browser: %s", type(e).__name__)
         finally:
             self.closed = True
             self.ready.set()
-            _sessions.pop(self.id, None)
+            with _lock:
+                _sessions.pop(self.id, None)
 
     @staticmethod
     def _pick_page(ctx, page):
@@ -384,10 +346,34 @@ class RemoteSession:
         pages = [p for p in ctx.pages if not p.is_closed()]
         return pages[-1] if pages else page
 
+    def _save_if_signed_in(self, ctx, page) -> bool:
+        if self.auto_saved:
+            return True
+        if not on_platform(urlparse(page.url).hostname or "", self.platform):
+            return False
+        cookies = [c for c in ctx.cookies() if on_platform(c.get("domain") or "", self.platform)]
+        if not signed_in(self.platform, cookies):
+            return False
+        lock = _profile_locks.setdefault(self.account_id, threading.Lock())
+        if not lock.acquire(blocking=False):
+            return False
+        try:
+            if self.closed:
+                return False
+            save_cookies(self.account_id, cookies)
+            folder = env.data_dir / "profiles" / str(self.account_id)
+            # Clear the previous account's local state only once the replacement is saved.
+            if folder.exists():
+                shutil.rmtree(folder)
+        finally:
+            lock.release()
+        self.auto_saved = True
+        return True
+
     def _do(self, ctx, page, cmd: str, kw: dict):
         if cmd == "frame":
-            self.frame = page.screenshot(type="jpeg", quality=int(kw.get("quality", 60)))
-            self.url = page.url
+            self.frame = page.screenshot(type="jpeg", quality=60, timeout=8000)
+            self.url = urlparse(page.url).hostname or ""
             return self.frame
         if cmd == "tap":
             page.mouse.click(float(kw["x"]) * LOGIN_VIEWPORT["width"], float(kw["y"]) * LOGIN_VIEWPORT["height"])
@@ -407,7 +393,7 @@ class RemoteSession:
             page.mouse.wheel(0, float(kw.get("dy", 300)))
             return True
         if cmd == "type":
-            page.keyboard.type(str(kw.get("text", ""))[:500], delay=35)
+            page.keyboard.insert_text(str(kw.get("text", ""))[:500])
             return True
         if cmd == "key":
             key = str(kw.get("key", ""))
@@ -417,26 +403,16 @@ class RemoteSession:
             page.keyboard.press(key)
             return True
         if cmd == "goto":
-            url = str(kw.get("url", ""))
-            if platform_domain(self.platform) not in url and "google.com" not in url:
-                raise BrowserError("only the site of this account")
-            page.goto(url, wait_until="domcontentloaded")
-            return True
+            raise BrowserError("use the sign-in page")
         if cmd == "back":
             page.go_back()
             return True
         if cmd == "status":
-            return {"url": page.url,
-                    "signed_in": signed_in(self.platform, ctx.cookies()),
-                    "auto_saved": self.auto_saved}
+            saved = self._save_if_signed_in(ctx, page)
+            return {"signed_in": saved, "auto_saved": saved}
         if cmd == "finish":
-            if not self.auto_saved:
-                cookies = ctx.cookies()
-                if not signed_in(self.platform, cookies):
-                    raise BrowserError("not signed in yet")
-                path = session_file(self.account_id)
-                ctx.storage_state(path=str(path))
-                path.chmod(0o600)
+            if not self._save_if_signed_in(ctx, page):
+                raise BrowserError("not signed in yet")
             self.closed = True
             return True
         if cmd == "cancel":
@@ -449,21 +425,32 @@ _sessions: dict[str, RemoteSession] = {}
 _lock = threading.Lock()
 
 
-def start_login(account) -> RemoteSession:
+def start_login(account, user_id: int = 0) -> RemoteSession:
     with _lock:
-        for s in list(_sessions.values()):     # one browser at a time: memory
-            s.closed = True
-        s = RemoteSession(account.id, account.platform, account.proxy)
-        _sessions[s.id] = s
-    s.thread.start()
-    s.ready.wait(60)
-    if s.closed and s.error:
-        raise BrowserError(s.error)
+        for active in _sessions.values():
+            if active.closed:
+                continue
+            if (active.user_id, active.account_id) == (user_id, account.id):
+                s = active
+                break
+            raise BrowserError("another sign-in window is already open")
+        else:
+            s = RemoteSession(account.id, account.platform, safety.active_proxy(account), user_id)
+            _sessions[s.id] = s
+            s.thread.start()
+    if not s.ready.wait(55) or s.closed:
+        s.closed = True
+        raise BrowserError(s.error or "the sign-in browser is not ready")
     return s
 
 
-def get_login(sid: str) -> RemoteSession:
+def get_login(sid: str, user_id: int) -> RemoteSession:
     s = _sessions.get(sid)
-    if s is None or s.closed:
+    if s is None or s.closed or s.user_id != user_id:
         raise BrowserError("the sign-in window is closed — start again")
     return s
+
+
+def login_in_progress(account_id: int) -> bool:
+    with _lock:
+        return any(s.account_id == account_id and not s.closed for s in _sessions.values())

@@ -40,6 +40,7 @@ class Result:
     url: str = ""
     remote_id: str = ""
     note: str = ""
+    draft: bool = False
 
 
 def publish(account, job: Job) -> Result:
