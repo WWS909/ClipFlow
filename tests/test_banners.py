@@ -6,8 +6,21 @@ import shutil
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from app import banner_gen, montage
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg is required")
+def test_vertical_fill_crops_landscape_without_bars(tmp_path):
+    source, output = tmp_path / "landscape.mp4", tmp_path / "vertical.mp4"
+    montage.run(["-f", "lavfi", "-i", "color=red:s=640x360:d=2", str(source)])
+    result = montage.normalize(source, output, {"format": "vertical_fill"})
+    assert (result.width, result.height) == (montage.VW, montage.VH)
+    frame = montage.thumbnail(output, tmp_path / "frame.jpg")
+    with Image.open(frame) as image:
+        red, green, blue = image.getpixel((image.width // 2, 4))
+    assert red > 200 and green < 30 and blue < 30
 
 
 # ------------------------------------------------------------------ parse_rgba

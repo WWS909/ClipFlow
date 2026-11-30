@@ -97,6 +97,7 @@ def publish(account, job: Job) -> Result:
         browser, ctx = br.open_context(pw, account)
         page = ctx.new_page()
         page.set_default_timeout(60000)
+        submitted = False
         try:
             page.goto(UPLOAD_URL, wait_until="domcontentloaded")
             page.wait_for_timeout(3000)
@@ -127,20 +128,25 @@ def publish(account, job: Job) -> Result:
             except Exception:  # noqa: BLE001
                 pass
             page.wait_for_timeout(1000)
+            submitted = True
             if not _click(page, "#done-button", 20000):
                 raise UploadError("the Publish button did not become available")
             page.wait_for_timeout(5000)
             _click(page, "ytcp-button#close-button, ytcp-button:has-text('Close')", 8000)
-            ctx.storage_state(path=str(br.session_file(account.id)))
+            br.refresh_cookies(account, ctx)
             vid = (re.search(r"(?:youtu\.be/|/shorts/|v=)([\w-]{11})", url) or [None, ""])[1]
             return Result(url=f"https://www.youtube.com/shorts/{vid}" if vid else url, remote_id=vid)
         except SessionExpired:
             raise
         except UploadError as e:
             e.shot = e.shot or _shot(page, job)
+            if submitted:
+                raise UploadError(f"{e}. Check YouTube Studio before retrying.", e.shot, retry=False) from e
             raise
         except Exception as e:  # noqa: BLE001
-            raise UploadError(str(e).splitlines()[0][:300], _shot(page, job)) from e
+            message = "YouTube submission was interrupted. Check Studio before retrying." if submitted \
+                else str(e).splitlines()[0][:300]
+            raise UploadError(message, _shot(page, job), retry=not submitted) from e
         finally:
             browser.close()
 

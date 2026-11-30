@@ -190,7 +190,7 @@ class Post(Base):
     channel_id: Mapped[int] = mapped_column(ForeignKey("channels.id", ondelete="CASCADE"), index=True)
     account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
     caption: Mapped[str] = mapped_column(Text, default="")
-    # approval -> scheduled -> publishing -> published | failed | skipped
+    # approval -> scheduled -> publishing -> published | draft | failed | skipped
     status: Mapped[str] = mapped_column(String(16), default="scheduled", index=True)
     scheduled_at: Mapped[int] = mapped_column(Integer, default=0, index=True)
     published_at: Mapped[int] = mapped_column(Integer, default=0)

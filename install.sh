@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  ShortsRelay — установка и управление / install and manage
+#  ClipFlow — установка и управление / install and manage
 #
 #  Установка одной командой (Ubuntu/Debian, от root):
-#    bash <(curl -fsSL https://raw.githubusercontent.com/WWS909/shortsrelay/main/install.sh)
+#    bash <(curl -fsSL https://raw.githubusercontent.com/WWS909/ClipFlow/main/install.sh)
 #
 #  Установщик спросит токен бота, твой Telegram ID и как открыть сервис
 #  снаружи (временный адрес Cloudflare без домена, свой домен или уже
@@ -178,7 +178,7 @@ start_stack() {
 install_updater() {
   cat > "$SYSTEMD_DIR/$UPDATER.path" <<EOF
 [Unit]
-Description=ShortsRelay: update requested from the app
+Description=ClipFlow: update requested from the app
 [Path]
 PathExists=$DIR/data/update.request
 [Install]
@@ -186,7 +186,7 @@ WantedBy=multi-user.target
 EOF
   cat > "$SYSTEMD_DIR/$UPDATER.service" <<EOF
 [Unit]
-Description=ShortsRelay: update from GitHub
+Description=ClipFlow: update from GitHub
 [Service]
 Type=oneshot
 ExecStart=$DIR/install.sh update --from-app
@@ -207,7 +207,7 @@ show_address() {
   printf '\n  %s%s%s\n' "$B" "$(t "Готово" "Done")" "$N"
   [ -n "$url" ] && printf '  %-12s %s\n' "$(t "Адрес" "Address")" "$url"
   [ -n "$bot" ] && printf '  %-12s %s\n' "$(t "Бот" "Bot")" "https://t.me/$bot"
-  printf '\n  %s\n  %s\n\n' "$(t "Открой бота, нажми «Старт» и кнопку ShortsRelay." "Open the bot, press Start and the ShortsRelay button.")" \
+  printf '\n  %s\n  %s\n\n' "$(t "Открой бота, нажми «Старт» и кнопку ClipFlow." "Open the bot, press Start and the ClipFlow button.")" \
     "$(t "Меню управления: shortsrelay" "Management menu: shortsrelay")"
 }
 

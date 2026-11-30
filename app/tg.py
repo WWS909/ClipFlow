@@ -99,13 +99,13 @@ def setup(db: Session) -> list[str]:
                               "drop_pending_updates": False})
     done.append(f"webhook: {'ok' if res.get('ok') else res.get('description')}")
     lang = core.lang(db)
-    res = call("setChatMenuButton", {"menu_button": {"type": "web_app", "text": "ShortsRelay",
+    res = call("setChatMenuButton", {"menu_button": {"type": "web_app", "text": "ClipFlow",
                                                      "web_app": {"url": app_url()}}})
     done.append(f"menu button: {'ok' if res.get('ok') else res.get('description')}")
-    commands = {"ru": [("start", "Открыть ShortsRelay"), ("status", "Коротко: что в очереди"),
+    commands = {"ru": [("start", "Открыть ClipFlow"), ("status", "Коротко: что в очереди"),
                        ("pause", "Поставить всё на паузу"), ("resume", "Продолжить"),
                        ("setup", "Подключить эту группу (в группе)")],
-                "en": [("start", "Open ShortsRelay"), ("status", "In short: the queue"),
+                "en": [("start", "Open ClipFlow"), ("status", "In short: the queue"),
                        ("pause", "Pause everything"), ("resume", "Resume"),
                        ("setup", "Connect this group (in a group)")]}
     for code, cmds in commands.items():

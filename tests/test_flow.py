@@ -133,6 +133,50 @@ def test_publish_failures_and_expired_sign_in(db, sent, monkeypatch, sample):
     assert post.status == "failed"                              # third try: given up and reported
 
 
+def test_draft_counts_towards_daily_limit_for_queue_already_loaded(db, sent, monkeypatch, sample):
+    ch, (acc,) = make_channel(db, approval=False)
+    acc.options = {"per_day": 1}
+    for vid in ("short1", "short2"):
+        item = Item(channel_id=ch.id, source_vid=vid, title=vid, status="done")
+        db.add(item)
+        db.flush()
+        clip = Clip(item_id=item.id, part=1, parts=1, path=str(sample))
+        db.add(clip)
+        db.flush()
+        post = Post(clip_id=clip.id, channel_id=ch.id, account_id=acc.id,
+                    status="scheduled", scheduled_at=now() - 1)
+        db.add(post)
+    db.commit()
+    calls = []
+    monkeypatch.setattr(uploaders, "publish", lambda *args: calls.append(args) or uploaders.Result(draft=True))
+    first, second = pipeline.due_posts(db)
+    assert pipeline.publish_post(db, first)
+    assert first.status == "draft"
+    assert not pipeline.publish_post(db, second)
+    assert second.status == "scheduled" and second.scheduled_at > now()
+    assert len(calls) == 1
+
+
+def test_rechecks_account_pause_before_publishing(db, sent, monkeypatch, sample):
+    ch, (acc,) = make_channel(db, approval=False)
+    item = Item(channel_id=ch.id, source_vid="short", title="Short", status="done")
+    db.add(item)
+    db.flush()
+    clip = Clip(item_id=item.id, part=1, parts=1, path=str(sample))
+    db.add(clip)
+    db.flush()
+    post = Post(clip_id=clip.id, channel_id=ch.id, account_id=acc.id,
+                status="scheduled", scheduled_at=now() - 1)
+    db.add(post)
+    db.commit()
+    (queued,) = pipeline.due_posts(db)
+    acc.paused = True
+    db.commit()
+    monkeypatch.setattr(uploaders, "publish", lambda *args: pytest.fail("paused account tried to post"))
+    assert not pipeline.publish_post(db, queued)
+    assert queued.status == "scheduled" and queued.attempts == 0
+
+
 def test_parts_go_out_in_order(db, sent, monkeypatch, sample):
     ch, (acc,) = make_channel(db, approval=False)
     item = Item(channel_id=ch.id, source_vid="p", title="t", status="done")

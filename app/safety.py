@@ -45,8 +45,11 @@ PROXY_WORDS = re.compile(r"(proxy|ECONNRESET|ETIMEDOUT|ENETUNREACH|ERR_PROXY|"
 SAME_ADDRESS_GAP = 20 * 60              # seconds between posts of accounts on one address
 REACH_POSTS = 4                         # the last N posts older than a day
 REACH_MIN_VIEWS = 50
+REVIEW_WORDS = re.compile(r"captcha|verify (?:that )?you are human|suspicious|unusual activity|"
+                          r"account (?:is |was |has been )?(?:suspended|banned|locked)|"
+                          r"spam_risk_user_banned_from_posting", re.I)
 COOL_WORDS = re.compile(r"(try again later|too many|too frequent|suspicious|unusual activity|"
-                        r"temporarily|rate.?limit|spam_risk)", re.I)
+                        r"temporarily|rate.?limit|spam_risk|reached_active_user_cap)", re.I)
 
 
 # ------------------------------------------------------------------ warm-up
@@ -94,7 +97,8 @@ def on_failure(db: Session, acc: Account, error: str, shot: str = "") -> bool:
     chance before a day-long pause, and a real block-the-bot answer from
     the platform (COOL_WORDS) still goes straight to the long sleep."""
     acc.fails = int(acc.fails or 0) + 1
-    hard = bool(COOL_WORDS.search(error or ""))
+    review = bool(REVIEW_WORDS.search(error or ""))
+    hard = review or bool(COOL_WORDS.search(error or ""))
     opts = dict(acc.options or {})
     rests = int(opts.get("rests") or 0)
     if not hard and acc.fails < FAILS_TO_COOL:
@@ -103,6 +107,8 @@ def on_failure(db: Session, acc: Account, error: str, shot: str = "") -> bool:
     # Pick a rest length by how many rests this account already had.
     delay = COOL_SECONDS if hard else COOL_BACKOFF[min(rests, len(COOL_BACKOFF) - 1)]
     acc.cooldown_until = now() + delay
+    if review:
+        acc.paused = True
     acc.fails = 0
     opts["rests"] = rests + 1
     acc.options = opts
@@ -112,7 +118,7 @@ def on_failure(db: Session, acc: Account, error: str, shot: str = "") -> bool:
     nice = "a day" if delay >= 23 * 3600 else (f"{delay // 60} min" if delay < 3600
                                                 else f"{delay // 3600} h")
     core.event(db, f"{_account_label(acc)}: paused for {nice} — {error[:200]}", "warn")
-    tg.to_errors(db, core.t(lang, "cooldown", account=_e(_account_label(acc)),
+    tg.to_errors(db, core.t(lang, "account_review" if review else "cooldown", account=_e(_account_label(acc)),
                             until=core.fmt_time(acc.cooldown_until, db), error=_e(error[:300])),
                  shot or None, profile_id=acc.profile_id)
     return True

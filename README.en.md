@@ -1,4 +1,4 @@
-# ShortsRelay
+# ClipFlow
 
 [Русский](README.md)
 
@@ -48,8 +48,8 @@ gets its own topic in a group with Publish / Caption / Skip buttons.
 Warm-up for new accounts, a day's pause after repeated failures or "try again later",
 a reach watch for shadow bans, accounts on one address never posting at the same minutes,
 a lasting browser profile per account, a natural schedule with a delay after the original.
-Not included on purpose: hiding browser automation, altering videos to pass duplicate checks,
-solving captchas.
+ClipFlow uses standard Chromium. Users complete any sign-in CAPTCHA themselves.
+The legacy optional montage filter is off by default.
 
 ## Please note
 
@@ -65,10 +65,10 @@ solving captchas.
 Ubuntu/Debian, as root, 2 GB RAM (4 GB with subtitles):
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/WWS909/shortsrelay/main/install.sh) --en
+bash <(curl -fsSL https://raw.githubusercontent.com/WWS909/ClipFlow/main/install.sh) --en
 ```
 
-Then open the bot → Start → the **ShortsRelay** button. On the server: `shortsrelay`.
+Then open the bot → Start → the **ClipFlow** button. On the server: `shortsrelay`.
 
 Group with topics: create a group, turn on Topics, add the bot as an admin allowed to
 manage topics, send `/setup` there.

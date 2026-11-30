@@ -60,6 +60,7 @@ def test_inbox_upload(tiktok):
     calls, clip = tiktok
     res = tiktok_api.publish(acc(), Job(path=clip, caption="Видео"))
     assert "inbox" in res.note
+    assert res.draft
     assert ("PUT", "bytes 0-999/1000", 1000) in calls
     assert any("/v2/post/publish/inbox/video/init/" in c[1] for c in calls)
 
@@ -95,6 +96,12 @@ def test_api_error_codes(monkeypatch):
     assert e.value.retry
     monkeypatch.setattr(httpx, "post", lambda *a, **k: Resp({"error": {"code": "access_token_invalid"}}))
     with pytest.raises(SessionExpired):
+        tiktok_api._post("t", "/x", {})
+
+
+def test_non_json_http_rate_limit_is_reported(monkeypatch):
+    monkeypatch.setattr(httpx, "post", lambda *args, **kwargs: httpx.Response(429, text=""))
+    with pytest.raises(UploadError, match="rate limit exceeded"):
         tiktok_api._post("t", "/x", {})
 
 
