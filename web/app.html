@@ -1995,7 +1995,11 @@ async function start() {
   const loginId = +qs.get("login") || 0;
   const postId = +qs.get("post") || 0;
   const linkedProfile = +qs.get("profile") || 0;
+  const linkedChannel = +qs.get("channel") || 0;
   if (S.profiles.some(profile => profile.id === linkedProfile)) S.profile = linkedProfile;
+  if (want === "queue" && Number.isSafeInteger(linkedChannel) && linkedChannel > 0) {
+    queueFilter.channel = linkedChannel;
+  }
   renderTabs(); go(["channels", "queue", "accounts", "more"].includes(want) ? want : (loginId ? "accounts" : "air"));
   if (want === "updates") updatesSheet();
   if (Number.isSafeInteger(postId) && postId > 0) postSheet(postId);

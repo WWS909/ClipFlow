@@ -1,5 +1,9 @@
 # Changes
 
+## 0.3.10 — 2026-12-05
+- Open the Mini App queue filtered to the channel from its Telegram topic.
+- Telegram summaries count processing, uploads and drafts separately. Private summaries respect profile access.
+
 ## 0.3.9 — 2026-12-05
 - The In progress queue tab shows downloads, editing and uploads. It refreshes automatically and can be opened from the dashboard.
 - Filter the queue by channel and account, search titles or captions, and page through the results.
