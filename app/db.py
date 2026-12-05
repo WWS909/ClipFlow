@@ -26,6 +26,7 @@ def init_engine(url: str | None = None) -> None:
 
         @event.listens_for(engine, "connect")
         def _pragmas(conn, _record):  # noqa: ANN001
+            conn.create_function("clipflow_casefold", 1, str.casefold, deterministic=True)
             cur = conn.cursor()
             cur.execute("PRAGMA journal_mode=WAL")
             cur.execute("PRAGMA synchronous=NORMAL")

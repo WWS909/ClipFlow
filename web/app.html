@@ -151,6 +151,7 @@ button.item:active { background: var(--panel-2); }
 .seg button { flex: 1; border: 0; background: none; border-radius: calc(var(--r-md) - 3px); min-height: 34px;
               color: var(--muted); font-weight: 600; font-size: 13px; transition: background-color .15s ease, color .15s ease; }
 .seg button[aria-pressed="true"] { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.35); }
+[data-seg=qtab] { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .chip { border: 1px solid var(--line-2); background: none; border-radius: 999px; padding: 4px 10px;
         font: 12px var(--mono); color: var(--muted); }
@@ -190,7 +191,8 @@ button.item:active { background: var(--panel-2); }
 .slot .dot.bad { border-color: var(--danger); }
 .slot:not(:last-child) .dot::after { content: ""; position: absolute; left: 50%; top: 10px; width: 1px; height: 42px;
          background: var(--line-2); transform: translateX(-50%); }
-.working { display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--muted); margin-top: 12px; }
+.working { display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--muted);
+           margin-top: 8px; padding: 8px 0; width: 100%; background: none; border: 0; text-align: left; }
 .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .25; } }
 
@@ -353,6 +355,8 @@ ru: {
   status_skipped: "пропущено", status_publishing: "идёт", queue_empty: "Здесь пусто",
   publish: "Опубликовать", publish_now: "Сейчас", skip: "Пропустить", retry: "Повторить", save_caption: "Сохранить подпись",
   open_post: "Открыть пост", error: "Ошибка", screenshot: "Снимок страницы при ошибке", attempts: "попыток",
+  open_source: "Открыть исходник", open_telegram_post: "Открыть в Telegram", copy_caption: "Копировать подпись",
+  caption_copied: "Подпись скопирована",
   source_videos: "Видео из источников", items_failed: "Не обработались", processing_now: "В работе",
   farm: "Пачкой", farm_import: "Импорт из файла", farm_edit: "Изменить профили",
   farm_import_hint: "ZIP с cookies-файлами (по одному аккаунту на файл или по папке на аккаунт — в папке можно положить meta.json {nickname, bio, proxy} и avatar.png).",
@@ -429,10 +433,29 @@ ru: {
   channel_queued: "В очереди: {n}", channel_published: "Вышло: {n}", channel_no_target: "Выбери аккаунт",
   channel_in_chat: "Тема Telegram", channel_private: "Уведомления в личку",
   wait_channel_paused: "Канал на паузе", wait_account_paused: "Аккаунт на паузе",
+  wait_previous_part: "Ждёт предыдущую часть",
+  queue_channel: "Канал", queue_all_channels: "Все каналы", queue_previous: "Назад", queue_next: "Дальше",
+  queue_search: "Название или подпись", queue_find: "Найти",
+  queue_account: "Аккаунт", queue_all_accounts: "Все аккаунты", queue_active: "В работе",
+  queue_refresh: "Обновить очередь", queue_sending: "Отправляется",
   wait_cooldown: "Временная пауза аккаунта", wait_checking: "Проверяется вход", wait_account_check: "Нужно проверить аккаунт",
   retry_check_hint: "Площадка могла принять ролик. Проверь публикации и входящие аккаунта перед повтором.",
   retry_checked: "Я проверил аккаунт. Этого ролика там нет.",
   tiktok_checking: "ClipFlow проверяет исходную отправку через TikTok. Повтор пока недоступен.",
+  tiktok_draft_tracking: "ClipFlow обновит статус, когда TikTok подтвердит публикацию из черновика.",
+  tiktok_status_button: "Проверить статус TikTok",
+  tiktok_status_inbox: "Видео во входящих TikTok. Публикация ещё не подтверждена.",
+  tiktok_status_pending: "TikTok ещё обрабатывает отправку.",
+  tiktok_status_draft: "Видео доставлено во входящие TikTok.",
+  tiktok_status_published: "TikTok подтвердил публикацию.",
+  tiktok_status_failed: "TikTok подтвердил сбой отправки.",
+  tiktok_status_draft_closed: "TikTok сообщил об ошибке. Проверки этого черновика завершены.",
+  tiktok_status_wait: "Недавно уже проверяли. Попробуй через минуту.",
+  tiktok_status_busy: "ClipFlow занят отправкой. Попробуй чуть позже.",
+  tiktok_status_paused: "Аккаунт на паузе. Проверка будет доступна после возобновления.",
+  tiktok_status_sign_in: "Подключи TikTok заново, чтобы проверить отправку.",
+  tiktok_status_error: "TikTok не ответил на проверку. Попробуй позже.",
+  tiktok_status_unavailable: "Статус этой отправки больше недоступен для проверки.",
   reschedule: "Перенести", reschedule_from: "Не раньше (время устройства)", find_slot: "Найти время",
   slot_result: "Доступно {time}", confirm_slot: "Подтвердить перенос",
   platform_captions: "Подписи по площадкам", caption_inherit: "Если поле пустое, используется общий шаблон.",
@@ -506,6 +529,8 @@ en: {
   status_skipped: "skipped", status_publishing: "going", queue_empty: "Nothing here",
   publish: "Publish", publish_now: "Now", skip: "Skip", retry: "Retry", save_caption: "Save caption",
   open_post: "Open the post", error: "Error", screenshot: "The page when it failed", attempts: "tries",
+  open_source: "Open source", open_telegram_post: "Open in Telegram", copy_caption: "Copy caption",
+  caption_copied: "Caption copied",
   source_videos: "Videos from sources", items_failed: "Not processed", processing_now: "In progress",
   farm: "Bulk", farm_import: "Import from a file", farm_edit: "Edit profiles",
   farm_import_hint: "A zip of cookies files (one per account, or a folder per account — put a meta.json with {nickname, bio, proxy} and an avatar.png next to the cookies).",
@@ -582,10 +607,29 @@ en: {
   channel_queued: "In queue: {n}", channel_published: "Published: {n}", channel_no_target: "Choose an account",
   channel_in_chat: "Telegram topic", channel_private: "Notifications in private chat",
   wait_channel_paused: "Channel paused", wait_account_paused: "Account paused",
+  wait_previous_part: "Waiting for an earlier part",
+  queue_channel: "Channel", queue_all_channels: "All channels", queue_previous: "Previous", queue_next: "Next",
+  queue_search: "Title or caption", queue_find: "Search",
+  queue_account: "Account", queue_all_accounts: "All accounts", queue_active: "In progress",
+  queue_refresh: "Refresh queue", queue_sending: "Uploading",
   wait_cooldown: "Account temporarily paused", wait_checking: "Checking sign-in", wait_account_check: "Account needs attention",
   retry_check_hint: "The platform may have received this video. Check the account's posts and inbox before retrying.",
   retry_checked: "I checked the account and did not find this video.",
   tiktok_checking: "ClipFlow is checking the original upload with TikTok. Retry is unavailable for now.",
+  tiktok_draft_tracking: "ClipFlow updates the status when TikTok confirms that the draft was published.",
+  tiktok_status_button: "Check TikTok status",
+  tiktok_status_inbox: "The video is in the TikTok inbox. Publication has yet to be confirmed.",
+  tiktok_status_pending: "TikTok is still processing the upload.",
+  tiktok_status_draft: "The video reached the TikTok inbox.",
+  tiktok_status_published: "TikTok confirmed publication.",
+  tiktok_status_failed: "TikTok confirmed the upload failed.",
+  tiktok_status_draft_closed: "TikTok reported an error. Tracking for this draft ended.",
+  tiktok_status_wait: "TikTok was checked recently. Try again in a minute.",
+  tiktok_status_busy: "ClipFlow is busy uploading. Try again shortly.",
+  tiktok_status_paused: "Resume the account to check its uploads.",
+  tiktok_status_sign_in: "Reconnect TikTok to check the upload.",
+  tiktok_status_error: "The TikTok status request failed. Try again later.",
+  tiktok_status_unavailable: "This upload's status is no longer available to check.",
   reschedule: "Reschedule", reschedule_from: "Not before (device time)", find_slot: "Find a time",
   slot_result: "Available at {time}", confirm_slot: "Confirm reschedule",
   platform_captions: "Captions by platform", caption_inherit: "Empty fields use the shared template.",
@@ -672,6 +716,7 @@ const dur = (s) => { s = Math.round(s || 0); return s >= 60 ? `${Math.floor(s / 
 
 /* ---------------------------------------------------------------- state */
 const S = { me: null, tab: "air", channels: [], accounts: [], presets: [], assets: [], qtab: "approval", home: null, entered: false, profile: 0, profiles: [] };
+const queueFilter = {channel: 0, account: 0, page: 0, request: 0, search: ""};
 const can = (role) => ({viewer: 1, editor: 2, admin: 3, owner: 4})[S.me?.role || "viewer"] >= ({viewer: 1, editor: 2, admin: 3, owner: 4})[role];
 const TABS = [["air", "air"], ["channels", "route"], ["queue", "queue"], ["accounts", "user"], ["more", "more"]];
 
@@ -716,7 +761,7 @@ const pdot = (pid) => { if (S.profile || S.profiles.length < 2) return ""; const
 async function loadProfiles() { try { S.profiles = await api("/api/app/profiles"); } catch (e) { S.profiles = []; }
   if (S.profile && !S.profiles.find(p => p.id === S.profile)) S.profile = 0;
   if (!S.profile && S.profiles.length === 1) S.profile = S.profiles[0].id; }
-function setProfile(id) { S.profile = id; try { localStorage.setItem("profile", String(id)); } catch (e) {} S.home = null; S.channels._ok = false; closeSheet(); go(S.tab); }
+function setProfile(id) { S.profile = id; queueFilter.channel = queueFilter.account = queueFilter.page = 0; queueFilter.search = ""; try { localStorage.setItem("profile", String(id)); } catch (e) {} S.home = null; S.channels._ok = false; closeSheet(); go(S.tab); }
 async function profilesSheet() {
   await loadProfiles();
   const row = (p) => `<button class="item" data-pick-profile="${p.id}"><span class="pavatar" style="background:${esc(p.color)}">${esc((p.name || "?").slice(0, 1).toUpperCase())}</span>
@@ -772,8 +817,8 @@ async function viewAir() {
         <div style="margin-top:12px" class="ellipsis">${esc(nxt.title || nxt.caption.split("\n")[0])}</div>
         <div class="small muted ellipsis">${esc(nxt.account)}</div>`
         : `<h2 style="margin-top:8px">${t("nothing_next")}</h2>`}
-      ${h.working ? `<div class="working"><span class="pulse"></span><span class="ellipsis">${t("processing")}: ${esc(h.working.title || "…")}</span></div>` : ""}
-      ${h.publishing ? `<div class="working"><span class="pulse"></span><span>${t("publishing")}…</span></div>` : ""}
+      ${h.working ? `<button class="working" data-q="publishing"><span class="pulse"></span><span class="ellipsis">${t("processing")}: ${esc(h.working.title || "…")}</span></button>` : ""}
+      ${h.publishing ? `<button class="working" data-q="publishing"><span class="pulse"></span><span>${t("publishing")}…</span></button>` : ""}
     </div>
     <div class="stats">
       <button data-q="approval"><b>${h.counts.approval}</b><span>${t("approval")}</span></button>
@@ -938,34 +983,100 @@ async function channelSheet(id) {
 const winRow = (w) => { const [a, b] = String(w).split("-"); return `<div class="win"><input type="time" data-a value="${esc(a || "09:00")}"><span class="muted">—</span><input type="time" data-b value="${esc(b === "24:00" ? "23:59" : b || "23:00")}"><span class="grow"></span><button type="button" class="icon-btn" data-act="del-win" aria-label="${t("delete")}">${icon("x", "s")}</button></div>`; };
 
 /* ---------------------------------------------------------------- queue */
-async function viewQueue() {
-  const tabs = [["approval", t("approval")], ["scheduled", t("scheduled")], ["draft", t("draft")], ["published", t("published")], ["failed", t("failed")]];
-  setView(`<div class="wrap"><div class="row"><h1 class="grow">${t("queue")}</h1>${pchip()}</div><div style="margin-top:14px">${seg("qtab", S.qtab, tabs)}</div><div id="qlist"><div class="skeleton"></div><div class="skeleton"></div></div></div>`);
+async function viewQueue(quiet = false) {
+  const request = ++queueFilter.request;
+  const status = S.qtab;
+  const pageSize = 25;
+  const tabs = [["approval", t("approval")], ["scheduled", t("scheduled")], ["publishing", t("queue_active")],
+    ["draft", t("draft")], ["published", t("published")], ["failed", t("failed")]];
+  if (!quiet) {
+    setView(`<div class="wrap"><div class="row"><h1 class="grow">${t("queue")}</h1>${pchip()}
+      <button class="icon-btn" data-act="queue-refresh" aria-label="${t("queue_refresh")}">${icon("refresh")}</button></div>
+      <div style="margin-top:14px">${seg("qtab", status, tabs)}</div><div id="qfilter"></div>
+      <div id="qlist"><div class="skeleton"></div><div class="skeleton"></div></div></div>`);
+  }
   let posts = [], items = [];
   try {
-    [posts, items] = await Promise.all([api(`/api/app/posts?status=${S.qtab}`), S.qtab === "failed" ? api("/api/app/items?status=failed") : S.qtab === "approval" ? api("/api/app/items?status=new,downloading,processing") : Promise.resolve([])]);
-  } catch (e) { return fail(e); }
+    if (!quiet) {
+      const {channels, accounts, tz} = await api("/api/app/queue/filters");
+      if (request !== queueFilter.request || S.tab !== "queue") return;
+      TZ = tz || TZ;
+      if (queueFilter.channel && !channels.some(c => c.id === queueFilter.channel)) {
+        queueFilter.channel = queueFilter.page = 0;
+      }
+      if (queueFilter.account && !accounts.some(a => a.id === queueFilter.account)) {
+        queueFilter.account = queueFilter.page = 0;
+      }
+      $("#qfilter").innerHTML = `<form class="list section" id="queue-search">
+        ${channels.length < 2 ? "" : sel("queue_channel", t("queue_channel"), queueFilter.channel,
+          [[0, t("queue_all_channels")], ...channels.map(c => [c.id, c.name])])}
+        ${accounts.length < 2 ? "" : sel("queue_account", t("queue_account"), queueFilter.account,
+          [[0, t("queue_all_accounts")], ...accounts.map(a => [a.id, a.name])])}
+        ${inp("search", t("queue_search"), queueFilter.search, 'type="search" maxlength="120" enterkeyhint="search"')}
+        <div class="field"><button class="btn" type="submit">${t("queue_find")}</button></div></form>`;
+      $("#queue-search").onsubmit = e => {
+        e.preventDefault();
+        queueFilter.search = e.target.elements.search.value.trim();
+        queueFilter.page = 0;
+        viewQueue();
+      };
+    }
+    const args = new URLSearchParams({channel: queueFilter.channel, offset: queueFilter.page * pageSize,
+      limit: pageSize + 1, search: queueFilter.search});
+    const itemStatus = {failed: "failed", publishing: "new,downloading,processing"}[status];
+    const postArgs = new URLSearchParams(args);
+    postArgs.set("account", queueFilter.account);
+    [posts, items] = await Promise.all([api(`/api/app/posts?status=${status}&${postArgs}`),
+      itemStatus && !queueFilter.account ? api(`/api/app/items?status=${itemStatus}&${args}`) : []]);
+  } catch (e) {
+    if (!quiet && request === queueFilter.request && S.tab === "queue") {
+      $("#qlist").textContent = e.message;
+      fail(e);
+    }
+    return;
+  }
+  if (request !== queueFilter.request || S.tab !== "queue") return;
+  const next = posts.length > pageSize || items.length > pageSize;
+  posts = posts.slice(0, pageSize);
+  items = items.slice(0, pageSize);
+  if (queueFilter.page && !posts.length && !items.length) {
+    queueFilter.page--;
+    return viewQueue();
+  }
   const itemRows = items.map(i => `<div class="item"><div class="thumb" style="display:grid;place-items:center">${i.status === "failed" ? icon("alert", "s danger") : '<span class="pulse"></span>'}</div>
       <div class="grow"><div class="ellipsis">${esc(i.title || i.url || "#" + i.id)}</div><div class="sub ${i.status === "failed" ? "danger" : ""}" style="white-space:normal">${esc(i.status === "failed" ? i.error : t("i_" + i.status))}</div></div>
       ${i.status === "failed" && can("editor") ? `<button class="btn sm" data-item-retry="${i.id}">${t("retry")}</button>` : ""}</div>`).join("");
   let body = "";
-  if (!posts.length) body = `<div class="section"><div class="list"><div class="empty">${t("queue_empty")}</div></div></div>`;
+  if (!posts.length) {
+    if (!items.length) body = `<div class="section"><div class="list"><div class="empty">${t("queue_empty")}</div></div></div>`;
+  }
   else if (S.qtab === "scheduled" || S.qtab === "published") {
     const groups = []; for (const p of posts) { const k = dayLabel(S.qtab === "published" ? p.published_at : p.scheduled_at); const g = groups.find(x => x.k === k); if (g) g.rows.push(p); else groups.push({k, rows: [p]}); }
     body = groups.map(g => `<div class="section"><div class="head"><h2>${esc(g.k)}</h2><span class="tiny muted mono">${g.rows.length}</span></div><div class="list">${g.rows.map(postRow).join("")}</div></div>`).join("");
-  } else body = `<div class="section">${S.qtab === "approval" && posts.length > 1 && can("editor") ? `<div style="margin-bottom:10px"><button class="btn block" data-act="approve-all">${icon("check", "s")}${t("approve_all")} · ${posts.length}</button></div>` : ""}<div class="list">${posts.map(postRow).join("")}</div></div>`;
-  $("#qlist").innerHTML = (itemRows ? `<div class="section"><div class="head"><h2>${S.qtab === "failed" ? t("items_failed") : t("processing_now")}</h2></div><div class="list">${itemRows}</div></div>` : "") + body;
+  } else body = `<div class="section">${status === "approval" && !queueFilter.search && !queueFilter.account && posts.length > 1 && can("editor") ? `<div style="margin-bottom:10px"><button class="btn block" data-act="approve-all">${icon("check", "s")}${t("approve_all")}</button></div>` : ""}
+    ${status === "publishing" ? `<div class="head"><h2>${t("queue_sending")}</h2></div>` : ""}
+    <div class="list">${posts.map(postRow).join("")}</div></div>`;
+  const pager = queueFilter.page || next ? `<div class="section btns">
+    <button class="btn" data-act="queue-previous" ${queueFilter.page ? "" : "disabled"}>${t("queue_previous")}</button>
+    <button class="btn" data-act="queue-next" ${next ? "" : "disabled"}>${t("queue_next")}</button></div>` : "";
+  const list = $("#qlist");
+  if (quiet && (stack.length || list.contains(document.activeElement))) return;
+  list.innerHTML = (itemRows ? `<div class="section"><div class="head"><h2>${status === "failed" ? t("items_failed") : t("processing_now")}</h2></div><div class="list">${itemRows}</div></div>` : "") + body + pager;
 }
 
-async function postSheet(id) {
-  let p; try { p = await api(`/api/app/posts/${id}`); } catch (e) { return fail(e); }
+async function postSheet(id, p, statusMessage = "", captionDraft) {
+  if (!p) {
+    try { p = await api(`/api/app/posts/${id}`); } catch (e) { return fail(e); }
+  }
   const editable = ["approval", "scheduled", "failed"].includes(p.status) && can("editor");
   const canMove = editable && !p.needs_review && ["scheduled", "failed"].includes(p.status);
   const html = `<div class="wrap">
+    ${p.channel_name ? `<div class="small muted ellipsis">${esc(p.channel_name)}</div>` : ""}
     ${p.video ? `<video class="player" src="${esc(p.video)}" controls playsinline preload="metadata" ${p.thumb ? `poster="${esc(p.thumb)}"` : ""}></video>` : ""}
     <div class="row" style="margin-top:14px">${statusTag(p.status)}<span class="small muted grow ellipsis">${esc(p.account)}${p.parts > 1 ? ` · ${t("part")} ${p.part}/${p.parts}` : ""} · ${dur(p.duration)}</span>
       <span class="mono small">${p.status === "published" ? when(p.published_at) : p.scheduled_at ? when(p.scheduled_at) : ""}</span></div>
     ${p.wait ? `<div class="notes"><div class="note">${icon("pause", "s")}${t("wait_" + p.wait)}</div></div>` : ""}
+    ${p.tracking_tiktok_draft ? `<div class="notes"><div class="note">${t("tiktok_draft_tracking")}</div></div>` : ""}
     ${p.status === "published" ? `<div class="stats" style="grid-template-columns:repeat(3,1fr)"><button><b>${num(p.views)}</b><span>${t("views")}</span></button><button><b>${num(p.likes)}</b><span>${t("likes")}</span></button><button><b>${num(p.comments)}</b><span>${t("comments")}</span></button></div>` : ""}
     ${p.error ? `<div class="notes"><div class="note ${p.status === "failed" ? "bad" : ""}">${icon("alert", "s")}<div style="word-break:break-word">${esc(p.error)}${p.attempts ? `<div class="tiny muted" style="margin-top:4px">${p.attempts} ${t("attempts")}</div>` : ""}</div></div></div>` : ""}
     ${p.shot ? `<div class="section"><div class="head"><h2>${t("screenshot")}</h2></div><img src="${esc(p.shot)}" alt="" style="width:100%;border-radius:12px;border:1px solid var(--line)"></div>` : ""}
@@ -974,7 +1085,7 @@ async function postSheet(id) {
       ${editable ? `<div class="list">${sw("checked_platform", false, t("retry_checked"))}</div>` : ""}` : ""}
     <div class="section"><div class="list">
       ${p.youtube_heading ? `<label class="field"><span class="lbl">${t("youtube_heading")}</span><input id="pheading" maxlength="100" value="${esc(p.youtube_heading)}" ${editable ? "" : "readonly"}></label>` : ""}
-      <label class="field"><span class="lbl">${t(p.youtube_heading ? "youtube_description" : "caption")}</span><textarea id="pcap" rows="6" ${editable ? "" : "readonly"}>${esc(p.caption)}</textarea></label></div>
+      <label class="field"><span class="lbl">${t(p.youtube_heading ? "youtube_description" : "caption")}</span><textarea id="pcap" rows="6" ${editable ? "" : "readonly"}>${esc(editable ? captionDraft ?? p.caption : p.caption)}</textarea></label></div>
       ${p.tiktok_inbox ? `<p class="cap">${t("tiktok_draft_caption")}</p>` : ""}</div>
     <div class="section btns">
       ${p.status === "approval" && editable ? `<button class="btn primary" data-pa="approve">${icon("check", "s")}${t("publish")}</button><button class="btn" data-pa="now">${t("publish_now")}</button>` : ""}
@@ -983,7 +1094,12 @@ async function postSheet(id) {
       ${editable ? `<button class="btn" data-pa="caption">${t("save_caption")}</button>
         ${p.checking_tiktok ? "" : `<button class="btn danger" data-pa="skip">${t("skip")}</button>`}` : ""}
       ${p.url ? `<a class="btn block" href="${esc(p.url)}" target="_blank" rel="noopener">${icon("link", "s")}${t("open_post")}</a>` : ""}
+      ${p.source_url ? `<a class="btn" href="${esc(p.source_url)}" target="_blank" rel="noopener">${t("open_source")}</a>` : ""}
+      ${p.telegram_url ? `<a class="btn" href="${esc(p.telegram_url)}" data-tg-link>${t("open_telegram_post")}</a>` : ""}
+      ${p.tiktok_inbox && p.caption ? `<button class="btn" id="copy-post-caption">${t("copy_caption")}</button>` : ""}
+      ${p.can_check_tiktok ? `<button class="btn" id="check-tiktok-status">${t("tiktok_status_button")}</button>` : ""}
     </div>
+    ${p.can_check_tiktok || statusMessage ? `<p class="cap" id="tiktok-status-result" role="status">${esc(statusMessage)}</p>` : ""}
     ${canMove ? `<details class="list section"><summary class="item">${t("reschedule")}</summary>
       <form class="field" id="post-slot">
         <label><span class="lbl">${t("reschedule_from")}</span><input type="datetime-local" name="when" required></label>
@@ -991,6 +1107,34 @@ async function postSheet(id) {
         <div class="small" role="status" id="post-slot-result"></div>
       </form></details>` : ""}</div>`;
   const sh = openSheet(p.title || "#" + p.id, html);
+  const checkStatus = $("#check-tiktok-status", sh);
+  if (checkStatus) checkStatus.onclick = async () => {
+    busy(checkStatus, true);
+    try {
+      const {post, result} = await api(`/api/app/posts/${id}/check-tiktok`, {body: {}});
+      if (stack.at(-1) !== sh) return;
+      const message = t("tiktok_status_" + result);
+      if (post.status !== p.status || post.can_check_tiktok !== p.can_check_tiktok || post.error !== p.error) {
+        const draft = $("#pcap", sh).value;
+        closeSheet();
+        if (S.tab === "queue") viewQueue();
+        postSheet(id, post, message, draft === p.caption ? undefined : draft);
+      } else {
+        $("#tiktok-status-result", sh).textContent = message;
+      }
+    } catch (e) {
+      $("#tiktok-status-result", sh).textContent = e.message;
+    } finally { busy(checkStatus, false); }
+  };
+  const copy = $("#copy-post-caption", sh);
+  if (copy) copy.onclick = async () => {
+    const caption = $("#pcap", sh);
+    try { await navigator.clipboard.writeText(caption.value); toast(t("caption_copied")); }
+    catch {
+      caption.focus();
+      caption.select();
+    }
+  };
   const checked = $("[name=checked_platform]", sh);
   if (checked) checked.onchange = () => { $("[data-pa=retry]", sh).disabled = !checked.checked; };
   sh.addEventListener("click", async (e) => {
@@ -1005,6 +1149,7 @@ async function postSheet(id) {
   const slot = $("#post-slot", sh);
   if (slot) {
     let requested = 0;
+    let suggestedAt = 0;
     const input = slot.elements.when;
     const button = $("button", slot);
     const result = $("#post-slot-result", slot);
@@ -1017,7 +1162,8 @@ async function postSheet(id) {
       input.disabled = button.disabled = true;
       try {
         if (requested === ts) {
-          const updated = await api(`/api/app/posts/${id}`, {body: {action: "reschedule", at: ts}});
+          const updated = await api(`/api/app/posts/${id}`, {body: {action: "reschedule", at: ts,
+            expected_at: suggestedAt}});
           toast(t("slot_result", {time: showTime(updated.scheduled_at)}));
           closeSheet();
           if (S.tab === "queue") viewQueue();
@@ -1025,10 +1171,16 @@ async function postSheet(id) {
         } else {
           const next = await api(`/api/app/posts/${id}/slot?not_before=${ts}`);
           requested = ts;
+          suggestedAt = next.at;
           result.textContent = t("slot_result", {time: showTime(next.at)});
           button.textContent = t("confirm_slot");
         }
-      } catch (err) { fail(err); }
+      } catch (err) {
+        requested = 0;
+        result.textContent = "";
+        button.textContent = t("find_slot");
+        fail(err);
+      }
       finally { input.disabled = button.disabled = false; }
     };
   }
@@ -1746,8 +1898,8 @@ document.addEventListener("click", async (e) => {
   const tab = e.target.closest("[data-tab]"); if (tab) return go(tab.dataset.tab);
   const segb = e.target.closest("[data-seg] button");
   if (segb) { const w = segb.parentElement; w.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b === segb)); const hid = w.nextElementSibling; if (hid && hid.type === "hidden") hid.value = segb.dataset.v;
-    if (w.dataset.seg === "qtab") { S.qtab = segb.dataset.v; viewQueue(); } return; }
-  const q = e.target.closest("[data-q]"); if (q) { S.qtab = q.dataset.q; return go("queue"); }
+    if (w.dataset.seg === "qtab") { S.qtab = segb.dataset.v; queueFilter.page = 0; viewQueue(); } return; }
+  const q = e.target.closest("[data-q]"); if (q) { S.qtab = q.dataset.q; queueFilter.channel = queueFilter.account = queueFilter.page = 0; queueFilter.search = ""; return go("queue"); }
   const post = e.target.closest("[data-post]"); if (post) return postSheet(+post.dataset.post);
   const ch = e.target.closest("[data-channel]"); if (ch) return channelSheet(+ch.dataset.channel);
   const ac = e.target.closest("[data-account]"); if (ac) { await loadBase(); return accountSheet(+ac.dataset.account); }
@@ -1783,7 +1935,10 @@ document.addEventListener("click", async (e) => {
       case "resume-acc": { await api(`/api/app/accounts/${id}/resume`, {body: {}}); toast(t("saved")); closeSheet(); S.accounts = await api("/api/app/accounts"); viewAccounts(); return accountSheet(id); }
       case "stats": return statsSheet();
       case "stats-refresh": { busy(a, true); const r = await api("/api/app/stats/refresh", {body: {}}); busy(a, false); toast(String(r.updated)); closeSheet(); return statsSheet(); }
-      case "approve-all": { busy(a, true); const r = await api("/api/app/approve-all", {body: {}}); toast(t("approved_toast") + " · " + r.approved); S.home = null; return viewQueue(); }
+      case "approve-all": { busy(a, true); const r = await api(`/api/app/approve-all?channel=${queueFilter.channel}`, {body: {}}); toast(t("approved_toast") + " · " + r.approved); S.home = null; return viewQueue(); }
+      case "queue-next": queueFilter.page++; return viewQueue();
+      case "queue-previous": queueFilter.page = Math.max(0, queueFilter.page - 1); return viewQueue();
+      case "queue-refresh": return viewQueue();
       case "report-now": { busy(a, true); await api("/api/app/report", {body: {}}); busy(a, false); toast(t("saved")); return; }
       case "presets": return presetsSheet();
       case "assets": return assetsSheet();
@@ -1808,6 +1963,12 @@ document.addEventListener("click", async (e) => {
   } catch (err) { busy(a, false); fail(err); }
 });
 document.addEventListener("change", async (e) => {
+  if (e.target.matches("#queue-search select")) {
+    if (e.target.name === "queue_account") queueFilter.account = +e.target.value;
+    else queueFilter.channel = +e.target.value;
+    queueFilter.page = 0;
+    return viewQueue();
+  }
   const mv = e.target.closest("[data-move]");
   if (mv) { try { await api(`/api/app/${mv.dataset.move}/${mv.dataset.id}/move`, {body: {profile_id: +mv.value}}); toast(t("saved")); S.channels._ok = false; await loadProfiles(); } catch (err) { fail(err); } return; }
   const up = e.target.closest("[data-upload-ch]"); if (!up || !up.files[0]) return;
@@ -1851,6 +2012,14 @@ async function start() {
     }, 400);
   }
   setInterval(() => { if (S.tab === "air" && !stack.length && document.visibilityState === "visible") viewAir(); }, 30000);
+  let refreshing = false;
+  setInterval(async () => {
+    if (refreshing || stack.length || document.visibilityState !== "visible" ||
+        S.tab !== "queue" || S.qtab !== "publishing" || queueFilter.page ||
+        !$("#queue-search") || $("#qlist .skeleton") || $("#qlist")?.contains(document.activeElement)) return;
+    refreshing = true;
+    try { await viewQueue(true); } finally { refreshing = false; }
+  }, 15000);
 }
 start();
 </script>

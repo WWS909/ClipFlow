@@ -98,6 +98,15 @@ def job_publish(db: Session) -> None:
         _locks["publish"].release()
 
 
+def check_post_status(db: Session, post) -> str:
+    if not _locks["publish"].acquire(blocking=False):
+        return "busy"
+    try:
+        return pipeline.check_tiktok_status(db, post, manual=True)
+    finally:
+        _locks["publish"].release()
+
+
 def check_account(db: Session, acc: Account) -> tuple[bool, str]:
     from . import uploaders
     with _locks["accounts"]:
