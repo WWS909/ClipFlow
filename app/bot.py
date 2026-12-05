@@ -128,6 +128,18 @@ def on_message(msg: dict) -> None:
         return
     if cmd == "start" or (not role and cmd == ""):
         if role:
+            queue = re.fullmatch(r"/start(?:@\w+)?\s+queue_([1-9]\d{0,9})", msg.get("text") or "")
+            if queue:
+                target = int(queue.group(1))
+                with SessionLocal() as db:
+                    if channel_access(db, msg, target, uid, role):
+                        channel = db.get(Channel, target)
+                        label = core.t(lang, "forum_open_queue")
+                        tg.send(chat["id"], E(channel.name[:120]),
+                                markup=tg.queue_button(label, target, channel.profile_id))
+                        return
+                tg.send(chat["id"], core.t(lang, "no_rights"))
+                return
             details = re.fullmatch(r"/start(?:@\w+)?\s+post_(\d{1,10})", msg.get("text") or "")
             if details:
                 target = int(details.group(1))
@@ -167,8 +179,10 @@ def on_message(msg: dict) -> None:
         tg.send(chat["id"], f"<code>{chat['id']}</code>")
         return
     if cmd == "status":
-        tg.send(chat["id"], status_text(lang),
-                markup=tg.open_button(core.t(lang, "open")) if env.https else None)
+        with SessionLocal() as db:
+            ids = profiles.allowed_ids(db, uid, role)
+        tg.send(chat["id"], status_text(lang, ids),
+                markup=tg.queue_button(core.t(lang, "forum_open_queue")))
         return
     if cmd in ("pause", "resume") and auth.allowed(role, "editor"):
         with SessionLocal() as db:
@@ -212,18 +226,21 @@ def on_video(msg: dict, video: dict, lang: str, ids: list[int] | None = None) ->
 
 def status_text(lang: str, ids: list[int] | None = None, channel_id: int | None = None) -> str:
     with SessionLocal() as db:
-        where = []
+        scope = []
         if ids is not None:
-            where.append(Channel.profile_id.in_(ids))
+            scope.append(Channel.profile_id.in_(ids))
         if channel_id:
-            where.append(Post.channel_id == channel_id)
+            scope.append(Channel.id == channel_id)
         counts = dict(db.execute(select(Post.status, func.count(Post.id)).join(Channel)
-                                 .where(*where).group_by(Post.status)).all())
-        nxt = db.scalar(select(Post).join(Channel).where(Post.status == "scheduled", *where)
+                                 .where(*scope).group_by(Post.status)).all())
+        processing = db.scalar(select(func.count(Item.id)).join(Channel).where(
+            *scope, Item.status.in_(("new", "downloading", "processing"))))
+        nxt = db.scalar(select(Post).join(Channel).where(Post.status == "scheduled", *scope)
                         .order_by(Post.scheduled_at).limit(1))
         paused = core.get(db, "paused") == "1"
         when = core.fmt_time(nxt.scheduled_at, db) if nxt else "—"
     return core.t(lang, "status", approval=counts.get("approval", 0), scheduled=counts.get("scheduled", 0),
+                  processing=processing, publishing=counts.get("publishing", 0), draft=counts.get("draft", 0),
                   published=counts.get("published", 0), failed=counts.get("failed", 0), next=when) + \
         ("\n" + core.t(lang, "paused_on") if paused else "")
 
@@ -556,6 +573,11 @@ def forum_menu(msg: dict, uid: int, role: str, lang: str, action: str, *,
         buttons = []
         if action == "queue":
             text = status_text(lang, ids, channel.id if channel else None)
+            if channel:
+                text = f"<b>{E(channel.name[:120])}</b>\n\n{text}"
+                markup = tg.queue_button(tr("forum_open_queue"), channel.id, group=True)
+                if markup:
+                    buttons.extend(markup["inline_keyboard"])
         elif action == "accounts":
             accounts = db.scalars(select(Account).where(Account.profile_id.in_(ids))
                                   .order_by(Account.id).limit(20)).all()

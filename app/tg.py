@@ -438,6 +438,18 @@ def to_owners(text: str, markup: dict | None = None) -> None:
         send(o, text, markup=markup)
 
 
+def queue_button(text: str, channel_id: int = 0, profile_id: int = 0, *, group: bool = False) -> dict | None:
+    if not env.https:
+        return None
+    if group:
+        bot = username()
+        return {"inline_keyboard": [[{"text": text, "url": f"https://t.me/{bot}?start=queue_{channel_id}"}]]} if bot else None
+    query = "tab=queue"
+    if channel_id and profile_id:
+        query += f"&profile={profile_id}&channel={channel_id}"
+    return open_button(text, query=query)
+
+
 def post_button(post_id: int, text: str, *, group: bool = False) -> dict | None:
     if not env.https:
         return None

@@ -124,7 +124,8 @@ def test_forum_menu_scopes_topics_and_pauses_only_its_channel(client, db, sent, 
     db.add(clip)
     db.flush()
     post = Post(channel_id=channel.id, clip_id=clip.id, account_id=acc.id, status="scheduled", scheduled_at=now() - 1)
-    db.add(post)
+    db.add_all([post, Item(channel_id=channel.id, source_vid="processing", status="processing"),
+                Item(channel_id=hidden.id, source_vid="hidden", status="processing")])
     db.commit()
     core.put(db, "group_id", "-10012345")
     chat = {"id": -10012345, "type": "supergroup", "is_forum": True}
@@ -140,6 +141,25 @@ def test_forum_menu_scopes_topics_and_pauses_only_its_channel(client, db, sent, 
     rows = edit["reply_markup"]["inline_keyboard"]
     assert rows[0][0]["url"] == "https://t.me/c/12345/41"
     assert "/42" not in str(rows)
+    click(222, "queue")
+    edit = [p for method, p in sent if method == "editMessageText"][-1]
+    assert edit["reply_markup"]["inline_keyboard"][0][0]["url"].endswith(f"?start=queue_{channel.id}")
+    assert "Первый" in edit["text"] and "Чужой" not in edit["text"]
+
+    def private(command):
+        response = client.post("/api/bot/webhook", headers=secret, json={"message": {
+            "message_id": 11, "from": {"id": 222}, "text": command,
+            "chat": {"id": 222, "type": "private"}}})
+        assert response.status_code == 200
+        return [p for method, p in sent if method == "sendMessage"][-1]
+
+    allowed = private(f"/start queue_{channel.id}")
+    url = allowed["reply_markup"]["inline_keyboard"][0][0]["web_app"]["url"]
+    assert url.endswith(f"/app?tab=queue&profile={first.id}&channel={channel.id}")
+    denied = private(f"/start queue_{hidden.id}")
+    assert denied["text"] == core.t(core.lang(db), "no_rights")
+    summary = private("/status")
+    assert any(line.startswith(("Обработка: 1", "Processing: 1")) for line in summary["text"].splitlines())
     click(222, "pause")
     db.refresh(channel)
     assert channel.enabled is True
