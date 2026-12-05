@@ -64,7 +64,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="ClipFlow", version=VERSION, lifespan=lifespan,
-              docs_url=None, redoc_url=None, openapi_url=None)
+              docs_url=None, redoc_url=None, openapi_url=None,
+              telemetry={"logs": False})  # ClipFlow already logs through Python logging.
 app.include_router(api.router)
 app.include_router(bot.router)
 

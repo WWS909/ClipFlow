@@ -415,9 +415,11 @@ def on_callback(cq: dict) -> None:
                 tg.answer(cq["id"])
                 tg.edit_markup(chat_id, msg.get("message_id", 0), None)
         elif kind == "as":
-            pipeline.skip_clip(db, target)
-            tg.answer(cq["id"], core.t(lang, "skipped"))
-            _mark(msg, chat_id, core.t(lang, "skipped"))
+            if pipeline.skip_clip(db, target):
+                tg.answer(cq["id"], core.t(lang, "skipped"))
+                _mark(msg, chat_id, core.t(lang, "skipped"))
+            else:
+                tg.answer(cq["id"])
         elif kind == "ae":
             prompt = tg.send(chat_id, core.t(lang, "edit_prompt", id=target),
                              thread=msg.get("message_thread_id", 0),
@@ -431,9 +433,8 @@ def on_callback(cq: dict) -> None:
             if post and post.status == "failed" and pipeline.post_needs_review(post):
                 tg.answer(cq["id"], core.t(lang, "review_post"), alert=True)
             elif post and post.status == "failed":
-                post.attempts = 0
-                pipeline.schedule_post(db, post, at=core.now_ts())
-                tg.answer(cq["id"], core.t(lang, "approved", when=core.fmt_time(post.scheduled_at, db)))
+                slot = pipeline.schedule_post(db, post, at=core.now_ts(), restart=True)
+                tg.answer(cq["id"], core.t(lang, "approved", when=core.fmt_time(slot, db)) if slot else "")
             else:
                 tg.answer(cq["id"])
         else:

@@ -1,5 +1,11 @@
 # Changes
 
+## 0.3.9 — 2026-12-05
+- The In progress queue tab shows downloads, editing and uploads. It refreshes automatically and can be opened from the dashboard.
+- Filter the queue by channel and account, search titles or captions, and page through the results.
+- Post details link to the source video and its Telegram topic. Check the status of an unfinished TikTok API upload manually. Videos sent to the TikTok inbox are tracked separately from published posts.
+- Protect queue state during concurrent uploads, reschedules and processing retries. Fix startup with newer FastAPI versions.
+
 ## 0.3.8 — 2026-12-01
 - Save TikTok API upload IDs and check the original upload after an interruption.
 - Find the next available slot and reschedule from the post card within account limits.

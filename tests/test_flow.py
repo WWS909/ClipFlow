@@ -139,6 +139,7 @@ def test_uncertain_upload_requires_confirmation_before_retry(client, db, sent, m
     client.post("/api/bot/webhook", headers=secret, json={"callback_query": callback})
     db.refresh(post)
     assert post.status == "failed"
+    assert pipeline.already_on(db, account.id, item.source_vid, clip.part, item.id + 1)
     client.post("/api/bot/webhook", headers=secret, json={"message": {
         "message_id": 9, "chat": {"id": 111, "type": "private"}, "from": {"id": 111},
         "text": f"/start post_{post.id}"}})
@@ -195,6 +196,77 @@ def test_tiktok_original_upload_survives_restart(client, db, sent, monkeypatch, 
     assert calls == ["tiktok-original"] and submissions == ["original"]
 
 
+def test_manual_tiktok_check_fetches_existing_upload_and_throttles(client, db, sent, monkeypatch):
+    from app.uploaders import tiktok_api
+    channel, (account,) = make_channel(db)
+    account.method = "api"
+    item = Item(channel_id=channel.id, source_vid="manual-check")
+    db.add(item)
+    db.flush()
+    clip = Clip(item_id=item.id, path="/test")
+    db.add(clip)
+    db.flush()
+    ts = now()
+    post = Post(channel_id=channel.id, account_id=account.id, clip_id=clip.id, status="draft",
+                tiktok_publish_id="original", tiktok_check_at=ts + 1200, tiktok_check_until=ts + 3600,
+                tiktok_sent_at=ts, published_at=ts)
+    db.add(post)
+    db.commit()
+    calls = []
+
+    def fetch(acc, ident):
+        assert acc.id == account.id
+        calls.append(ident)
+        if len(calls) == 1:
+            return {"status": "SEND_TO_USER_INBOX"}
+        return {"status": "PUBLISH_COMPLETE", "publicaly_available_post_id": [123]}
+
+    monkeypatch.setattr(pipeline, "now", lambda: ts)
+    monkeypatch.setattr(tiktok_api, "publish_status", fetch)
+    monkeypatch.setattr(uploaders, "publish", lambda *_: pytest.fail("status check tried to upload"))
+    url = f"/api/app/posts/{post.id}"
+    assert client.get(url, headers=headers()).json()["can_check_tiktok"]
+    endpoint = url + "/check-tiktok"
+    response = client.post(endpoint, headers=headers()).json()
+    assert response["result"] == "inbox" and response["post"]["status"] == "draft"
+    assert client.post(endpoint, headers=headers()).json()["result"] == "wait"
+    assert calls == ["original"]
+    monkeypatch.setattr(pipeline, "now", lambda: ts + pipeline.TIKTOK_MANUAL_CHECK_DELAY)
+    response = client.post(endpoint, headers=headers()).json()
+    assert response["result"] == response["post"]["status"] == "published"
+    assert response["post"]["url"].endswith("/123")
+    assert not response["post"]["can_check_tiktok"]
+    assert calls == ["original", "original"]
+
+
+def test_tiktok_published_draft_moves_to_history_without_counting_a_second_upload(db, sent, monkeypatch):
+    from app.uploaders import tiktok_api
+    channel, (account,) = make_channel(db)
+    account.method = "api"
+    account.options = {"per_day": 1}
+    item = Item(channel_id=channel.id, source_vid="draft")
+    db.add(item)
+    db.flush()
+    clip = Clip(item_id=item.id, path="/test")
+    db.add(clip)
+    db.flush()
+    yesterday = now() - 2 * 86400
+    post = Post(channel_id=channel.id, account_id=account.id, clip_id=clip.id, status="draft",
+                tiktok_publish_id="original-draft", published_at=yesterday)
+    db.add(post)
+    db.commit()
+    pipeline.recover(db)
+    assert post.tiktok_sent_at == yesterday
+    monkeypatch.setattr(tiktok_api, "publish_status", lambda acc, ident: {
+        "status": "PUBLISH_COMPLETE", "publicaly_available_post_id": [123],
+    } if ident == "original-draft" and acc.id == account.id else pytest.fail("wrong draft"))
+    pipeline.reconcile_tiktok(db)
+    assert post.status == "published" and post.remote_url.endswith("/123")
+    assert post.tiktok_sent_at == yesterday and post.published_at > yesterday
+    assert post.tiktok_check_at == 0
+    assert pipeline.posting_limit_until(db, channel, account) == 0
+
+
 def test_reschedule_chooses_slot_after_full_account_day(client, db, sent):
     channel, (account,) = make_channel(db)
     account.options = {"per_day": 1}
@@ -219,7 +291,13 @@ def test_reschedule_chooses_slot_after_full_account_day(client, db, sent):
     next_slot = client.get(endpoint + f"/slot?not_before={booked}", headers=headers())
     assert next_slot.status_code == 200
     assert next_slot.json()["at"] > booked
-    moved = client.post(endpoint, headers=headers(), json={"action": "reschedule", "at": booked})
+    stale = client.post(endpoint, headers=headers(), json={
+        "action": "reschedule", "at": booked, "expected_at": booked,
+    })
+    assert stale.status_code == 409
+    moved = client.post(endpoint, headers=headers(), json={
+        "action": "reschedule", "at": booked, "expected_at": next_slot.json()["at"],
+    })
     assert moved.status_code == 200 and moved.json()["scheduled_at"] == next_slot.json()["at"]
 
 
@@ -394,6 +472,8 @@ def test_publish_failures_and_expired_sign_in(db, sent, monkeypatch, sample):
     def expired(a, job):
         raise uploaders.SessionExpired("TikTok asks to sign in again")
     monkeypatch.setattr(uploaders, "publish", expired)
+    post.scheduled_at = now() - 1
+    db.commit()
     pipeline.publish_post(db, post)
     db.refresh(acc)
     assert acc.status == "expired" and post.status == "scheduled"
@@ -403,6 +483,7 @@ def test_publish_failures_and_expired_sign_in(db, sent, monkeypatch, sample):
 
     acc.status = "ok"
     post.attempts = 2
+    post.scheduled_at = now() - 1
     db.commit()
     monkeypatch.setattr(uploaders, "publish", flaky)
     pipeline.publish_post(db, post)
@@ -469,6 +550,100 @@ def test_parts_go_out_in_order(db, sent, monkeypatch, sample):
     pipeline.make_posts(db, ch, item, clips)
     times = [p.scheduled_at for p in db.query(Post).order_by(Post.id).all()]
     assert times == sorted(times) and times[1] - times[0] >= 1800
+
+
+def test_due_parts_wait_for_previous_part_even_if_rescheduled(client, db, sent, monkeypatch, sample):
+    channel, (account,) = make_channel(db, approval=False)
+    channel.topic_id = 31
+    core.put(db, "group_id", "-10012345")
+    item = Item(channel_id=channel.id, source_vid="split",
+                url="https://youtube.com/shorts/Z1234567890")
+    db.add(item)
+    db.flush()
+    clips = [Clip(item_id=item.id, part=i, parts=2, path=str(sample)) for i in (1, 2)]
+    db.add_all(clips)
+    db.flush()
+    first, second = [Post(channel_id=channel.id, account_id=account.id, clip_id=c.id) for c in clips]
+    db.add_all([first, second])
+    first.scheduled_at = now() + 600
+    db.commit()
+    assert pipeline.due_posts(db) == []
+    assert not pipeline.publish_post(db, second)
+    endpoint = f"/api/app/posts/{second.id}"
+    details = client.get(endpoint, headers=headers()).json()
+    assert details["wait"] == "previous_part"
+    assert details["source_url"] == item.url
+    assert details["telegram_url"] == "https://t.me/c/12345/31"
+    first.status = "failed"
+    db.commit()
+    assert pipeline.due_posts(db) == []
+    first.status = "skipped"
+    db.commit()
+    monkeypatch.setattr(uploaders, "publish", lambda *_: uploaders.Result(draft=True))
+    assert pipeline.due_posts(db) == [second]
+    assert pipeline.publish_post(db, second)
+    assert not pipeline.publish_post(db, second)
+    assert second.attempts == 1
+
+
+def test_queue_pagination_and_bulk_approval_stay_inside_channel(client, db, sent):
+    a, (account, other_account) = make_channel(db, accounts=2)
+    b, _ = make_channel(db)
+    post_ids = {}
+    for channel in (a, a, b):
+        source_id = len(post_ids.get(channel.id, []))
+        item = Item(channel_id=channel.id, source_vid=f"item-{source_id}", title=f"Ролик {source_id}")
+        db.add(item)
+        db.flush()
+        clip = Clip(item_id=item.id, path="/test")
+        db.add(clip)
+        db.flush()
+        destination = other_account if source_id == 1 else account
+        post = Post(channel_id=channel.id, account_id=destination.id, clip_id=clip.id, status="approval",
+                    caption="100% complete" if source_id == 1 else "Draft")
+        db.add(post)
+        db.flush()
+        post_ids.setdefault(channel.id, []).append(post.id)
+    db.commit()
+    url = f"/api/app/posts?status=approval&channel={a.id}&limit=1"
+    assert [client.get(url + f"&offset={offset}", headers=headers()).json()[0]["id"]
+            for offset in range(2)] == post_ids[a.id]
+    assert client.get(f"/api/app/items?channel={a.id}&limit=1&offset=1", headers=headers()).json()[0]["channel_id"] == a.id
+    results = client.get("/api/app/posts", headers=headers(),
+                         params={"channel": a.id, "search": "%"}).json()
+    assert [row["id"] for row in results] == [post_ids[a.id][1]]
+    results = client.get("/api/app/posts", headers=headers(),
+                         params={"channel": a.id, "account": other_account.id, "status": "approval"}).json()
+    assert [row["id"] for row in results] == [post_ids[a.id][1]]
+    results = client.get("/api/app/items", headers=headers(),
+                         params={"channel": a.id, "search": "ролик 0"}).json()
+    assert [row["title"] for row in results] == ["Ролик 0"]
+    approved = client.post(f"/api/app/approve-all?channel={a.id}", headers=headers())
+    assert approved.json() == {"approved": 2}
+    db.expire_all()
+    assert db.get(Post, post_ids[b.id][0]).status == "approval"
+
+
+def test_stale_reschedule_does_not_replace_publishing_state(db, sent):
+    from app.db import SessionLocal
+    channel, (account,) = make_channel(db)
+    item = Item(channel_id=channel.id, source_vid="concurrent")
+    db.add(item)
+    db.flush()
+    clip = Clip(item_id=item.id, path="/test")
+    db.add(clip)
+    db.flush()
+    post = Post(channel_id=channel.id, clip_id=clip.id, account_id=account.id, status="scheduled")
+    db.add(post)
+    db.commit()
+    with SessionLocal() as worker:
+        current = worker.get(Post, post.id)
+        current.status = "publishing"
+        current.attempts = 1
+        worker.commit()
+    assert pipeline.schedule_post(db, post, at=now() + 600, restart=True) == 0
+    db.refresh(post)
+    assert (post.status, post.attempts) == ("publishing", 1)
 
 
 # ---------------------------------------------------------------- API

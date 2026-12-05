@@ -219,6 +219,8 @@ class Post(Base):
     tiktok_publish_id: Mapped[str] = mapped_column(String(160), default="")
     tiktok_check_at: Mapped[int] = mapped_column(Integer, default=0)
     tiktok_check_until: Mapped[int] = mapped_column(Integer, default=0)
+    tiktok_checked_at: Mapped[int] = mapped_column(Integer, default=0)
+    tiktok_sent_at: Mapped[int] = mapped_column(Integer, default=0)
     debug_shot: Mapped[str] = mapped_column(String(500), default="")
     views: Mapped[int] = mapped_column(Integer, default=0)
     likes: Mapped[int] = mapped_column(Integer, default=0)

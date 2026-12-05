@@ -23,7 +23,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -162,6 +162,9 @@ def post_view(db: Session, p: Post) -> dict:
             wait = "cooldown"
         elif acc and acc.status in pipeline.UNAVAILABLE_ACCOUNTS:
             wait = "checking" if acc.status == "checking" else "account_check"
+        elif clip and clip.part > 1 and db.scalar(
+                select(Post.id).where(Post.id == p.id, pipeline.waiting_for_part())):
+            wait = "previous_part"
     return {"id": p.id, "clip_id": p.clip_id, "channel_id": p.channel_id, "account_id": p.account_id,
             "account": pipeline._account_label(acc), "platform": acc.platform if acc else "",
             "tiktok_inbox": bool(acc and acc.platform == "tiktok" and acc.method == "api"
@@ -171,6 +174,7 @@ def post_view(db: Session, p: Post) -> dict:
             "published_at": p.published_at, "attempts": p.attempts, "error": p.error,
             "needs_review": p.status == "failed" and pipeline.post_needs_review(p),
             "checking_tiktok": pipeline.checking_tiktok(p),
+            "tracking_tiktok_draft": p.status == "draft" and p.tiktok_check_until > now(),
             "url": p.remote_url, "title": item.title if item else "",
             "views": p.views, "likes": p.likes, "comments": p.comments,
             "part": clip.part if clip else 1, "parts": clip.parts if clip else 1,
@@ -207,7 +211,7 @@ def home(user: dict = Depends(viewer), db: Session = Depends(get_db)):
         return q if ids is None else q.where(Channel.profile_id.in_(ids))
     counts = dict(db.execute(scoped(select(Post.status, func.count(Post.id)).join(
         Channel, Post.channel_id == Channel.id), Channel.profile_id, user).group_by(Post.status)).all())
-    upcoming = db.scalars(posts_q(Post.status == "scheduled", Channel.enabled.is_(True),
+    upcoming = db.scalars(posts_q(Post.status == "scheduled", Channel.enabled.is_(True), ~pipeline.waiting_for_part(),
                                   Account.paused.is_(False), Account.cooldown_until <= now(),
                                   Account.status.not_in(pipeline.UNAVAILABLE_ACCOUNTS))
                           .join(Account, Post.account_id == Account.id)
@@ -541,16 +545,25 @@ async def channel_upload(cid: int, file: UploadFile = File(...), title: str = Fo
 
 
 # ------------------------------------------------------------------ items & queue
+def queue_matches(db: Session, column, term: str):
+    if db.get_bind().dialect.name == "sqlite":
+        return func.clipflow_casefold(func.coalesce(column, "")).contains(term.casefold(), autoescape=True)
+    return column.icontains(term, autoescape=True)
+
+
 @router.get("/api/app/items")
-def items(status: str = "", channel: int = 0, limit: int = Query(50, le=200),
+def items(status: str = "", channel: int = 0, limit: int = Query(50, ge=1, le=200),
+          offset: int = Query(0, ge=0), search: str = Query("", max_length=120),
           user: dict = Depends(viewer), db: Session = Depends(get_db)):
     q = scoped(select(Item).join(Channel, Item.channel_id == Channel.id), Channel.profile_id, user) \
-        .order_by(Item.id.desc()).limit(limit)
+        .order_by(Item.id.desc())
     if status:
         q = q.where(Item.status.in_(status.split(",")))
     if channel:
         q = q.where(Item.channel_id == channel)
-    return [item_view(i) for i in db.scalars(q).all()]
+    if search.strip():
+        q = q.where(queue_matches(db, Item.title, search.strip()))
+    return [item_view(i) for i in db.scalars(q.offset(offset).limit(limit)).all()]
 
 
 class ItemAction(BaseModel):
@@ -572,25 +585,68 @@ def item_action(iid: int, body: ItemAction, user: dict = Depends(editor), db: Se
 
 
 @router.get("/api/app/posts")
-def posts(status: str = "", channel: int = 0, limit: int = Query(60, le=200),
+def posts(status: str = "", channel: int = 0, limit: int = Query(60, ge=1, le=200),
+          offset: int = Query(0, ge=0), search: str = Query("", max_length=120),
+          account: int = Query(0, ge=0),
           user: dict = Depends(viewer), db: Session = Depends(get_db)):
     q = scoped(select(Post).join(Channel, Post.channel_id == Channel.id), Channel.profile_id, user)
     if status:
         q = q.where(Post.status.in_(status.split(",")))
     if channel:
         q = q.where(Post.channel_id == channel)
+    if account:
+        q = q.where(Post.account_id == account)
+    if search.strip():
+        term = search.strip()
+        q = q.join(Clip, Clip.id == Post.clip_id).join(Item, Item.id == Clip.item_id).where(
+            queue_matches(db, Item.title, term) | queue_matches(db, Post.caption, term))
     if status in ("scheduled", "approval", "approval,scheduled"):
         q = q.order_by(Post.status, Post.scheduled_at, Post.id)
     elif status in ("published", "draft"):
-        q = q.order_by(Post.published_at.desc())
+        q = q.order_by(Post.published_at.desc(), Post.id.desc())
     else:
         q = q.order_by(Post.id.desc())
-    return [post_view(db, p) for p in db.scalars(q.limit(limit)).all()]
+    return [post_view(db, p) for p in db.scalars(q.offset(offset).limit(limit)).all()]
+
+
+@router.get("/api/app/queue/filters")
+def queue_filters(user: dict = Depends(viewer), db: Session = Depends(get_db)):
+    channels_q = scoped(select(Channel.id, Channel.name), Channel.profile_id, user)
+    accounts_q = scoped(select(Account), Account.profile_id, user)
+    return {
+        "channels": [{"id": cid, "name": name} for cid, name in db.execute(channels_q.order_by(Channel.name, Channel.id))],
+        "accounts": [{"id": a.id, "name": pipeline._account_label(a)}
+                     for a in db.scalars(accounts_q.order_by(Account.name, Account.id))],
+        "tz": core.tz(db).key,
+    }
 
 
 @router.get("/api/app/posts/{pid}")
 def post_get(pid: int, user: dict = Depends(viewer), db: Session = Depends(get_db)):
-    return post_view(db, own_ch(user, db, db.get(Post, pid)))
+    post = own_ch(user, db, db.get(Post, pid))
+    return post_details(db, post, user)
+
+
+def post_details(db: Session, post: Post, user: dict) -> dict:
+    channel = db.get(Channel, post.channel_id)
+    item = post.clip.item if post.clip else None
+    gid = tg.group_id(db, channel.profile_id)
+    allowed = user.get("_allowed")
+    can_check = (auth.allowed(user["_role"], "editor") and pipeline.can_check_tiktok(post, now())
+                 and (allowed is None or post.account.profile_id in allowed))
+    return {**post_view(db, post), "channel_name": channel.name,
+            "telegram_url": tg.topic_link(gid, channel.topic_id),
+            "source_url": item.url if item and item.url.startswith(("https://", "http://")) else "",
+            "can_check_tiktok": can_check}
+
+
+@router.post("/api/app/posts/{pid}/check-tiktok")
+def post_check_tiktok(pid: int, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    post = own_ch(user, db, db.get(Post, pid))
+    own(user, post.account)
+    result = jobs.check_post_status(db, post)
+    db.refresh(post)
+    return {"result": result, "post": post_details(db, post, user)}
 
 
 @router.get("/api/app/posts/{pid}/slot")
@@ -616,6 +672,7 @@ class PostAction(BaseModel):
     caption: str = Field(default="", max_length=5000)
     youtube_heading: str | None = Field(default=None, max_length=100)
     at: int = 0
+    expected_at: int = Field(default=0, ge=0)
     checked_platform: bool = False
 
 
@@ -623,28 +680,35 @@ class PostAction(BaseModel):
 def post_action(pid: int, body: PostAction, user: dict = Depends(editor), db: Session = Depends(get_db)):
     p = own_ch(user, db, db.get(Post, pid))
     a = body.action
+    checked = False
     if a in ("now", "retry", "reschedule", "skip") and pipeline.checking_tiktok(p):
         raise HTTPException(409, "ClipFlow is still checking the original TikTok upload")
     if p.status == "failed" and a in ("now", "retry", "reschedule") and pipeline.post_needs_review(p):
         if not body.checked_platform:
             raise HTTPException(409, "Check the account for the original upload before retrying")
-        p.needs_review = False
-        p.error = ""
+        checked = True
     if a in ("approve", "now") and p.status == "approval":
         pipeline.approve_clip(db, p.clip_id, at_once=(a == "now"))
         if p.tg_message:
             tg.edit_markup(p.tg_chat, p.tg_message, None)
     elif a == "now" and p.status in ("scheduled", "failed"):
-        p.attempts = 0
-        pipeline.schedule_post(db, p, at=now())
+        if not pipeline.schedule_post(db, p, at=now(), restart=True, checked=checked):
+            raise HTTPException(409, "The video state changed. Reopen its card.")
     elif a == "retry" and p.status == "failed":
-        p.attempts = 0
-        pipeline.schedule_post(db, p)
+        if not pipeline.schedule_post(db, p, restart=True, checked=checked):
+            raise HTTPException(409, "The video state changed. Reopen its card.")
     elif a == "reschedule" and p.status in ("scheduled", "failed"):
-        pipeline.schedule_post(db, p, at=reschedule_slot(db, p, body.at) if body.at else 0)
+        slot = reschedule_slot(db, p, body.at) if body.at else 0
+        if body.expected_at and slot != body.expected_at:
+            raise HTTPException(409, "The available time changed. Find a new slot before confirming.")
+        if not pipeline.schedule_post(db, p, at=slot, checked=checked):
+            raise HTTPException(409, "The video state changed. Reopen its card.")
     elif a == "skip" and p.status in ("approval", "scheduled", "failed"):
-        p.status = "skipped"
+        changed = db.execute(update(Post).where(Post.id == pid, Post.status == p.status)
+                             .values(status="skipped"))
         db.commit()
+        if changed.rowcount != 1:
+            raise HTTPException(409, "The video state changed. Reopen its card.")
         if p.tg_message:
             tg.edit_markup(p.tg_chat, p.tg_message, None)
     elif a == "caption" and p.status in ("approval", "scheduled", "failed"):
@@ -1240,9 +1304,11 @@ def report_now(user: dict = Depends(admin), db: Session = Depends(get_db)):
 
 
 @router.post("/api/app/approve-all")
-def approve_all(user: dict = Depends(editor), db: Session = Depends(get_db)):
+def approve_all(channel: int = Query(0, ge=0), user: dict = Depends(editor), db: Session = Depends(get_db)):
     q = scoped(select(Post.clip_id).join(Channel, Post.channel_id == Channel.id).where(
         Post.status == "approval"), Channel.profile_id, user).distinct()
+    if channel:
+        q = q.where(Post.channel_id == channel)
     n = 0
     for clip_id in db.scalars(q).all():
         posts = pipeline.approve_clip(db, clip_id)

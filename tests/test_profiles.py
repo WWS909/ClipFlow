@@ -36,6 +36,9 @@ def test_profiles_scope_everything(client, db):
     db.add(Member(tg_id=333, role="editor", profiles=[b]))
     db.commit()
     assert [x["name"] for x in client.get("/api/app/accounts", headers=hp(0, 333)).json()] == ["B"]
+    queue_filters = client.get("/api/app/queue/filters", headers=hp(0, 333)).json()
+    assert queue_filters["accounts"] == [{"id": acc_b["id"], "name": "YouTube B"}]
+    assert [row["name"] for row in queue_filters["channels"]] == ["beats"]
     assert client.get("/api/app/accounts", headers=hp(a, 333)).status_code == 403
     assert client.put(f"/api/app/accounts/{acc_a['id']}", headers=hp(0, 333),
                       json={"platform": "tiktok"}).status_code in (403, 404)
