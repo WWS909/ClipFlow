@@ -14,6 +14,7 @@ A temporary Cloudflare address changes on restart, so use a domain for this.
 
 from __future__ import annotations
 
+from email.utils import parsedate_to_datetime
 import math
 import secrets
 import time
@@ -99,6 +100,15 @@ def _access_token(account) -> str:
     return api["access_token"]
 
 
+def _rate_limit(response) -> UploadError:
+    value = getattr(response, "headers", {}).get("Retry-After", "")
+    try:
+        delay = int(value) if value.isdigit() else int(parsedate_to_datetime(value).timestamp() - time.time()) + 1
+    except (ValueError, TypeError, OverflowError, OSError):
+        delay = 0
+    return UploadError("TikTok API: rate limit exceeded", retry_after=max(0, min(delay, 30 * 86400)))
+
+
 def _post(token: str, path: str, payload: dict) -> dict:
     try:
         r = httpx.post(f"{API}{path}", json=payload, timeout=60,
@@ -107,7 +117,7 @@ def _post(token: str, path: str, payload: dict) -> dict:
     except httpx.HTTPError as e:
         raise UploadError(f"TikTok API: {e.__class__.__name__}") from e
     if r.status_code == 429:
-        raise UploadError("TikTok API: rate limit exceeded")
+        raise _rate_limit(r)
     try:
         body = r.json()
     except ValueError as e:
@@ -127,7 +137,9 @@ def _post(token: str, path: str, payload: dict) -> dict:
 
 def chunk_plan(size: int) -> tuple[int, int]:
     """(chunk_size, total_chunk_count) by TikTok's media transfer rules."""
-    if size <= MIN_CHUNK:
+    if size <= 0:
+        raise UploadError("Empty video file", retry=False)
+    if size <= 10 * 1024 * 1024:
         return size, 1
     chunk = min(MAX_CHUNK, max(MIN_CHUNK, 10 * 1024 * 1024))
     return chunk, max(1, math.floor(size / chunk))
@@ -146,6 +158,8 @@ def _upload_file(url: str, path, size: int, chunk: int, count: int) -> None:
                     "Content-Range": f"bytes {start}-{end}/{size}"})
             except httpx.HTTPError as e:
                 raise UploadError(f"TikTok upload: {e.__class__.__name__}") from e
+            if r.status_code == 429:
+                raise _rate_limit(r)
             if r.status_code not in (200, 201, 206):
                 raise UploadError(f"TikTok upload: HTTP {r.status_code}")
 
@@ -176,29 +190,53 @@ def publish(account, job: Job, *, inbox_only: bool = False) -> Result:
     chunk, count = chunk_plan(size)
     source = {"source": "FILE_UPLOAD", "video_size": size, "chunk_size": chunk,
               "total_chunk_count": count}
+    if job.pull_url:
+        source = {"source": "PULL_FROM_URL", "video_url": job.pull_url}
     mode = (account.api or {}).get("mode", "inbox")
     if mode == "direct" and not inbox_only:
         info = _post(token, "/v2/post/publish/creator_info/query/", {})
-        options = info.get("privacy_level_options") or ["SELF_ONLY"]
-        wanted = (account.api or {}).get("privacy", "PUBLIC_TO_EVERYONE")
-        privacy = wanted if wanted in options else ("SELF_ONLY" if "SELF_ONLY" in options else options[0])
-        data = _post(token, "/v2/post/publish/video/init/", {
+        limit = info.get("max_video_post_duration_sec")
+        if limit and job.duration and job.duration > int(limit):
+            raise UploadError(f"TikTok allows up to {limit} seconds on this account", retry=False)
+        options = info.get("privacy_level_options") or []
+        wanted = job.options.get("privacy") or (account.api or {}).get("privacy") or "SELF_ONLY"
+        if job.options.get("stamp") and (wanted not in options or not limit or not job.duration):
+            raise UploadError("TikTok creator settings changed. Review the video.", retry=False)
+        privacy = wanted if wanted in options else "SELF_ONLY"
+        if privacy not in options:
+            raise UploadError("TikTok: selected privacy level is unavailable", retry=False)
+        path = "/v2/post/publish/video/init/"
+        payload = {
             "post_info": {"title": job.caption[:2200], "privacy_level": privacy,
-                          "disable_duet": False, "disable_stitch": False, "disable_comment": False,
-                          "brand_content_toggle": False,
+                          "disable_duet": info.get("duet_disabled", False) or not job.options.get("allow_duet"),
+                          "disable_stitch": info.get("stitch_disabled", False) or not job.options.get("allow_stitch"),
+                          "disable_comment": info.get("comment_disabled", False) or not job.options.get("allow_comments"),
+                          "brand_content_toggle": bool(job.options.get("branded")),
                           "brand_organic_toggle": bool(job.options.get("own_brand"))},
-            "source_info": source})
+            "source_info": source}
     else:
-        data = _post(token, "/v2/post/publish/inbox/video/init/", {"source_info": source})
+        path = "/v2/post/publish/inbox/video/init/"
+        payload = {"source_info": source}
+    try:
+        data = _post(token, path, payload)
+    except UploadError as exc:
+        # A pull may already be running even when we never received its ID.
+        from ..safety import hold_kind
+        if job.pull_url and exc.retry and not hold_kind(str(exc)):
+            raise UploadError("TikTok pull not confirmed. Check TikTok before retrying.",
+                              uncertain=True) from exc
+        raise
     publish_id, upload_url = data.get("publish_id"), data.get("upload_url")
     if publish_id and job.on_tiktok_submit:
         job.on_tiktok_submit(publish_id)
-    if not publish_id or not upload_url:
-        raise UploadError("TikTok API gave no upload address", uncertain=bool(publish_id))
-    try:
-        _upload_file(upload_url, job.path, size, chunk, count)
-    except UploadError as e:
-        raise UploadError(f"{e}. Check TikTok before retrying.", uncertain=True) from e
+    if not publish_id or (not job.pull_url and not upload_url):
+        raise UploadError("TikTok API gave no upload address", uncertain=bool(publish_id or job.pull_url))
+    if not job.pull_url:
+        try:
+            _upload_file(upload_url, job.path, size, chunk, count)
+        except UploadError as e:
+            raise UploadError(f"{e}. Check TikTok before retrying.", uncertain=True,
+                              retry_after=e.retry_after) from e
     end = time.time() + 15 * 60
     status = ""
     while time.time() < end:
@@ -206,10 +244,13 @@ def publish(account, job: Job, *, inbox_only: bool = False) -> Result:
         try:
             st = _post(token, "/v2/post/publish/status/fetch/", {"publish_id": publish_id})
         except UploadError as e:
-            raise UploadError(f"{e}. Check TikTok before retrying.", uncertain=True) from e
+            raise UploadError(f"{e}. Check TikTok before retrying.", uncertain=True,
+                              retry_after=e.retry_after) from e
         status = st.get("status", "")
         if status == "FAILED":
-            raise UploadError("TikTok: " + str(st.get("fail_reason") or "failed"))
+            reason = str(st.get("fail_reason") or "failed")
+            # File, moderation and revoked-access failures must not be replayed.
+            raise UploadError("TikTok: " + reason, retry=reason == "internal")
         if inbox_only and status == "PUBLISH_COMPLETE":
             raise UploadError("TikTok did not confirm an inbox draft. Check TikTok before retrying.",
                               uncertain=True)

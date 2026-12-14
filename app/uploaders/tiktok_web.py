@@ -62,9 +62,20 @@ FAILED_TEXT = re.compile(r"(couldn.t upload|upload failed|try again later|video 
                          r"too many attempts|rate limit exceeded)", re.I)
 
 
+def _visible_notices(root) -> str:
+    """Ignore hidden labels and creator text when checking Studio notices."""
+    return root.locator("body").evaluate("""body => {
+        let text = body.innerText;
+        for (const el of body.querySelectorAll('textarea,input,[contenteditable]')) {
+            if (el.innerText) text = text.replace(el.innerText, '');
+        }
+        return text;
+    }""", timeout=2000)
+
+
 def _check_restriction(page) -> None:
     try:
-        body = page.locator("body").inner_text(timeout=2000)
+        body = _visible_notices(page)
     except Exception:  # noqa: BLE001 — page may still be loading
         return
     match = REVIEW_WORDS.search(body or "")
@@ -143,19 +154,19 @@ def _type_caption(page, base, caption: str) -> None:
 
 
 def _disclose_own_brand(base) -> None:
-    """"Disclose post content" -> "Your brand": promotion of your own business."""
+    """Never silently publish without a requested disclosure."""
     try:
-        toggle = base.get_by_text("Disclose post content", exact=False).first
-        if toggle.count():
-            toggle.scroll_into_view_if_needed()
-            row = base.locator("div:has-text('Disclose post content') >> [role='switch']").first
-            (row if row.count() else toggle).click()
-            time.sleep(0.6)
-            brand = base.get_by_text("Your brand", exact=False).first
-            if brand.count():
-                brand.click()
-    except Exception:  # noqa: BLE001 — optional: the post goes out without it
+        switch = base.get_by_role("switch", name="Disclose post content").first
+        if switch.get_attribute("aria-checked", timeout=3000) != "true":
+            switch.click(timeout=3000)
+        brand = base.get_by_role("checkbox", name="Your brand").first
+        if not brand.is_checked(timeout=3000):
+            brand.click(timeout=3000)
+        if brand.is_checked(timeout=3000) and switch.get_attribute("aria-checked", timeout=3000) == "true":
+            return
+    except Exception:
         pass
+    raise UploadError("TikTok: could not confirm the brand disclosure. Check it manually.", retry=False)
 
 
 def _wait_uploaded(page, base, minutes: int = 12):
@@ -170,7 +181,7 @@ def _wait_uploaded(page, base, minutes: int = 12):
             if disabled is None and aria != "true" and loading != "true":
                 return btn
         try:
-            body = base.locator("body").inner_text(timeout=2000)
+            body = _visible_notices(base)
             if FAILED_TEXT.search(body or ""):
                 raise UploadError("TikTok refused the file: " + FAILED_TEXT.search(body).group(1))
         except UploadError:

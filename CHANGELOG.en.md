@@ -1,5 +1,12 @@
 # Changes
 
+## 0.4.0 — 2026-12-14
+- Account details now show rolling 24-hour uploads, hold reasons and reach trends. Missing data no longer counts as zero.
+- Account limits include drafts and test sends. Source SHA-256 checks help prevent duplicate uploads.
+- TikTok Direct Post requires individual confirmation in the Mini App. Choose the audience, interactions and disclosures. Older unconfirmed jobs return to approval when due.
+- Optional TikTok URL transfer uses expiring links on a verified domain.
+- Platform restrictions put the account on hold. Proxy passwords are no longer returned in account and assignment responses.
+
 ## 0.3.10 — 2026-12-05
 - Open the Mini App queue filtered to the channel from its Telegram topic.
 - Telegram summaries count processing, uploads and drafts separately. Private summaries respect profile access.

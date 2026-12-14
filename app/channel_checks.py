@@ -173,7 +173,7 @@ def send_next(db: Session) -> None:
         fail(db, check, str(e))
     except UploadError as e:
         fail(db, check, str(e))
-        safety.on_failure(db, account, str(e))
+        safety.on_failure(db, account, str(e), retry_after=e.retry_after)
     except Exception as e:
         db.rollback()
         core.log.warning("channel check failed at TikTok: %s", type(e).__name__)

@@ -13,7 +13,7 @@ import time
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import channel_checks, core, pipeline, tg
+from . import channel_checks, core, pipeline, safety, tg
 from .db import SessionLocal
 from .models import Account, now
 
@@ -108,9 +108,20 @@ def check_post_status(db: Session, post) -> str:
 
 
 def check_account(db: Session, acc: Account) -> tuple[bool, str]:
-    from . import uploaders
+    from . import browser, uploaders
     with _locks["accounts"]:
-        ok, note = uploaders.check(acc)
+        db.refresh(acc)
+        if safety.locked(acc):
+            return False, core.t(core.lang(db), "hold_locked", until=core.fmt_time(acc.cooldown_until, db))
+        try:
+            ok, note = uploaders.check(acc)
+        except browser.BrowserError as e:
+            ok, note = False, str(e)
+    if not ok and safety.hold_kind(note):
+        acc.checked_at = now()
+        db.commit()
+        safety.on_failure(db, acc, note)
+        return False, note
     acc.checked_at = now()
     if ok:
         acc.status, acc.status_note = "ok", ""
@@ -132,7 +143,7 @@ def check_account(db: Session, acc: Account) -> tuple[bool, str]:
 
 def job_accounts(db: Session) -> None:
     for acc in db.scalars(select(Account).where(Account.paused.is_(False))).all():
-        if acc.status in ("ok", "error") and now() - acc.checked_at > 12 * 3600:
+        if not safety.cooling(acc) and acc.status in ("ok", "error") and now() - acc.checked_at > 12 * 3600:
             check_account(db, acc)
 
 

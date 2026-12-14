@@ -16,11 +16,13 @@ from typing import Callable
 
 
 class UploadError(Exception):
-    def __init__(self, message: str, shot: str = "", retry: bool = True, *, uncertain: bool = False):
+    def __init__(self, message: str, shot: str = "", retry: bool = True, *, uncertain: bool = False,
+                 retry_after: int = 0):
         super().__init__(message)
         self.shot = shot
         self.retry = retry and not uncertain
         self.uncertain = uncertain
+        self.retry_after = retry_after
 
 
 class SessionExpired(UploadError):
@@ -35,6 +37,8 @@ class Job:
     title: str = ""               # YouTube: the title line
     options: dict = field(default_factory=dict)
     shot: Path | None = None      # where to save a screenshot on failure
+    duration: float = 0
+    pull_url: str = ""
     on_tiktok_submit: Callable[[str], None] | None = None
 
 

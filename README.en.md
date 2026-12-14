@@ -2,8 +2,7 @@
 
 [Русский](README.md)
 
-Moves videos between YouTube and TikTok in any direction — by itself, on a
-schedule, with automatic montage. Run from a Telegram mini app; every channel
+Prepare original videos for YouTube and TikTok, schedule uploads and review results. Run from a Telegram mini app; every channel
 gets its own topic in a group with Publish / Caption / Skip buttons.
 
 <p>
@@ -43,22 +42,26 @@ gets its own topic in a group with Publish / Caption / Skip buttons.
   or your domain, or an existing Caddy/nginx.
 - **Updates from GitHub** with a button, a backup and a rollback; yt-dlp updates weekly.
 
-## Account safety
+## Publishing safeguards
 
-Warm-up for new accounts, a day's pause after repeated failures or "try again later",
-a reach watch for shadow bans, accounts on one address never posting at the same minutes,
-a lasting browser profile per account, a natural schedule with a delay after the original.
-ClipFlow uses standard Chromium. Users complete any sign-in CAPTCHA themselves.
-The legacy optional montage filter is off by default.
+<p>
+<img src="docs/screenshots/health.png" width="240" alt="Account details with example measurements">
+<img src="docs/screenshots/direct.png" width="240" alt="Direct Post review with example data">
+</p>
 
-## Please note
+- **Account details** show ClipFlow uploads in the last 24 hours, hold reasons, unresolved submissions and reach. Account caps count all channels, drafts and test sends, including requests to post now. Uploads outside ClipFlow are unknown. A zero cap leaves channel scheduling in place.
+- **Holds** start at 15 minutes after three ordinary failures, escalating to 1, 6 and 24 hours. Explicit platform limits trigger a local hold of at least a day. Security challenges and spam refusals also require manual review. Resume only once the platform has cleared the issue.
+- **Reach alerts** require measurements on all four latest eligible videos aged 1–21 days. Pausing below a configured threshold is optional. Missing data never counts as zero. First observations at 24–36 hours are compared with the median of 4–8 earlier observations. A drop of at least 70% triggers an advisory only. Views alone cannot confirm a restriction.
+- **Duplicates** are checked by source ID and exact source SHA-256 per account and part. Only newly processed sources have a digest.
+- **Browser proxies** should be trusted. Leave the address blank to keep it, enter a full address to replace it, or use the removal switch. Passwords stay on the server. Protect the data directory and backups.
 
-- **Uploading through a browser is against TikTok's and YouTube's rules.** An account
-  can be limited or banned. Try a spare one first. The safe way for TikTok is the
-  official API in draft mode.
-- **Move your own content.** This is for your videos between your accounts.
-- TikTok treats identical videos as spam — TikTok → TikTok especially.
-- Sites change their pages; the Errors topic gets a screenshot showing what changed.
+### TikTok API
+
+New TikTok accounts in the Mini App default to inbox drafts. Configure the app keys and redirect URI, connect TikTok, then review each draft in TikTok. Direct Post requires individual review in the Mini App, including the actual audience choices, interaction permissions and commercial disclosures. Bulk approval skips these posts. Changes to the caption or destination require confirmation again. Legacy Direct Post jobs without consent move to approval when due.
+
+For server-hosted queue videos verify your stable HTTPS domain or `/media/clip/` prefix with TikTok, then enable **Settings → TikTok API → Pull videos from URL**. Links expire after two hours. Keep them private. Temporary tunnels are unsupported. When disabled, or for a separate channel test, ClipFlow uses file upload.
+
+Browser automation can lead to restrictions. Use original content and clear music rights. Review [TikTok sharing requirements](https://developers.tiktok.com/docs/en/content-sharing-guidelines) and [media transfer rules](https://developers.tiktok.com/docs/en/content-posting-api-media-transfer-guide). Direct Post has intended-use and review requirements, including restrictions on private utilities and arbitrary cross-platform copying. Check [TikTok notices](https://support.tiktok.com/en/safety-hc/account-and-user-safety/why-is-my-account-not-being-recommended), [YouTube upload limits](https://support.google.com/youtube/answer/10383400) and [spam rules](https://support.google.com/youtube/answer/2801973). ClipFlow cannot guarantee reach or prevent all restrictions.
 
 ## Install
 

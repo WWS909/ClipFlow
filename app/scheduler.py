@@ -11,6 +11,7 @@ A channel's schedule:
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 import random
 import re
 from datetime import datetime, timedelta
@@ -51,9 +52,21 @@ def _in_windows(minute_of_day: int, windows) -> tuple[int, int] | None:
     return None
 
 
+def rolling_block(taken: list[int], ts: int, cap: int) -> int:
+    """Sorted bookings. Check every 24 h interval that would contain the new slot."""
+    if cap <= 0 or len(taken) < cap:
+        return 0
+    day = 86400
+    left, right = bisect_right(taken, ts - day), bisect_left(taken, ts + day)
+    for i in range(left, right - cap + 1):
+        if taken[i + cap - 1] - taken[i] < day:
+            return taken[i] + day
+    return 0
+
+
 def next_slot(schedule: dict | None, taken: list[int], after: int, tz: ZoneInfo,
               seed: int = 0, horizon_days: int = 60, others: list[int] | None = None,
-              others_gap: int = 0, *, strict: bool = False) -> int:
+              others_gap: int = 0, *, strict: bool = False, rolling_cap: int = 0) -> int:
     """The first moment >= after that fits the windows, the daily limit and
     the gap to every post already taken on this account; `others` are posts
     of other accounts on the same address, kept `others_gap` seconds apart."""
@@ -93,6 +106,10 @@ def next_slot(schedule: dict | None, taken: list[int], after: int, tz: ZoneInfo,
                 nxt = starts[0]
             t = int((base + timedelta(minutes=nxt)).timestamp())
             continue
+        blocked = rolling_block(taken, t, rolling_cap)
+        if blocked:
+            t = blocked
+            continue
         if not per_day_ok(t):
             base = local.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
             t = int(base.timestamp())
@@ -108,7 +125,8 @@ def next_slot(schedule: dict | None, taken: list[int], after: int, tz: ZoneInfo,
             cand = t + jitter
             lc = datetime.fromtimestamp(cand, tz)
             cmod = lc.hour * 60 + lc.minute
-            if _in_windows(cmod, [(a, b)]) and gap_ok(cand) and lc.date() == local.date():
+            if (_in_windows(cmod, [(a, b)]) and gap_ok(cand) and lc.date() == local.date()
+                    and not rolling_block(taken, cand, rolling_cap)):
                 return cand
         return t
     return 0 if strict else int(after)
