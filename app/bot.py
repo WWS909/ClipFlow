@@ -15,7 +15,7 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request
 from sqlalchemy import func, select
 
-from . import auth, core, pipeline, tg
+from . import auth, core, direct, pipeline, safety, tg
 from .config import settings as env
 from .db import SessionLocal
 from . import profiles
@@ -282,10 +282,10 @@ def on_caption_reply(msg: dict, role: str, lang: str) -> None:
             if _edit_prompts.pop(key, None) is None:
                 return
         n = pipeline.set_caption(db, clip_id, text)
-        post = db.scalar(select(Post).where(Post.clip_id == clip_id).limit(1))
-        if post and post.tg_message and post.status == "approval":
-            clip = db.get(Clip, clip_id)
-            posts = db.scalars(select(Post).where(Post.clip_id == clip_id, Post.status == "approval")).all()
+        posts = [p for p in db.scalars(select(Post).where(Post.clip_id == clip_id, Post.status == "approval"))
+                 if not direct.enabled(p.account)]
+        if posts and posts[0].tg_message:
+            post = posts[0]
             tg.edit_caption(post.tg_chat, post.tg_message, pipeline.approval_text(db, clip, posts),
                             pipeline.approval_markup(lang, clip_id))
     if n:
@@ -583,7 +583,7 @@ def forum_menu(msg: dict, uid: int, role: str, lang: str, action: str, *,
                                   .order_by(Account.id).limit(20)).all()
             lines = []
             for acc in accounts:
-                state = ("forum_paused" if acc.paused else "forum_account_cooling"
+                state = ("review_needed" if acc.hold_reason == "review" else "forum_paused" if acc.paused else "forum_account_cooling"
                          if acc.cooldown_until and acc.cooldown_until > core.now_ts()
                          else f"forum_account_{acc.status}")
                 lines.append(f"<code>#{acc.id}</code> {E(pipeline._account_label(acc)[:90])} · {tr(state)}")
@@ -678,7 +678,8 @@ def on_group_resume_acc(msg: dict, chat_id: int, thread: int, lang: str, ids: li
         if a is None or a.profile_id not in ids:
             tg.send(chat_id, core.t(lang, "forum_no_account"), thread=thread)
             return
-        opts = dict(a.options or {}); opts["low_reach"] = False
-        a.options, a.cooldown_until, a.fails, a.paused = opts, 0, 0, False
-        db.commit()
+        if not safety.resume(db, a):
+            tg.send(chat_id, core.t(lang, "hold_locked", until=core.fmt_time(a.cooldown_until, db)),
+                    thread=thread)
+            return
     tg.send(chat_id, f"Resumed account #{aid}", thread=thread)

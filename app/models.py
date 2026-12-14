@@ -73,6 +73,8 @@ class Account(Base):
     options: Mapped[dict] = mapped_column(JSON, default=dict)
     paused: Mapped[bool] = mapped_column(Boolean, default=False)
     cooldown_until: Mapped[int] = mapped_column(Integer, default=0)   # paused for a while after failures
+    hold_reason: Mapped[str] = mapped_column(String(24), default="")
+    hold_since: Mapped[int] = mapped_column(Integer, default=0)
     fails: Mapped[int] = mapped_column(Integer, default=0)            # failed posts in a row
     created_at: Mapped[int] = mapped_column(Integer, default=now)
 
@@ -157,6 +159,7 @@ class Item(Base):
     duration: Mapped[float] = mapped_column(Float, default=0)
     # new -> downloading -> processing -> done | failed | skipped
     status: Mapped[str] = mapped_column(String(16), default="new", index=True)
+    source_sha256: Mapped[str] = mapped_column(String(64), default="")
     raw_path: Mapped[str] = mapped_column(String(500), default="")
     error: Mapped[str] = mapped_column(Text, default="")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
@@ -216,6 +219,8 @@ class Post(Base):
     error: Mapped[str] = mapped_column(Text, default="")
     remote_url: Mapped[str] = mapped_column(String(500), default="")
     needs_review: Mapped[bool] = mapped_column(Boolean, default=False)
+    direct_options: Mapped[dict] = mapped_column(JSON, default=dict)
+    track_reach: Mapped[bool] = mapped_column(Boolean, default=True)
     tiktok_publish_id: Mapped[str] = mapped_column(String(160), default="")
     tiktok_check_at: Mapped[int] = mapped_column(Integer, default=0)
     tiktok_check_until: Mapped[int] = mapped_column(Integer, default=0)
@@ -225,6 +230,9 @@ class Post(Base):
     views: Mapped[int] = mapped_column(Integer, default=0)
     likes: Mapped[int] = mapped_column(Integer, default=0)
     comments: Mapped[int] = mapped_column(Integer, default=0)
+    # A failed fetch has its own timestamp. A zero view count needs a real observation.
+    stats_attempt_at: Mapped[int] = mapped_column(Integer, default=0)
+    day_views: Mapped[int] = mapped_column(Integer, default=-1)
     stats_at: Mapped[int] = mapped_column(Integer, default=0)
     tg_chat: Mapped[int] = mapped_column(Integer, default=0)      # the approval message
     tg_message: Mapped[int] = mapped_column(Integer, default=0)

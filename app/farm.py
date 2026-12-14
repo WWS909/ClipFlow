@@ -33,12 +33,11 @@ from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import browser, core, stealth
+from . import browser, core, safety, stealth
 from .db import SessionLocal
-from .models import Account, now
+from .models import Account
 
 
 # ------------------------------------------------------------------ parsing
@@ -113,6 +112,9 @@ def _parse_zip(data: bytes) -> list[ParsedAccount]:
         return [ParsedAccount(label="imported", cookies_text="",
                               error="not a zip file")]
 
+    if len(zf.infolist()) > 2000 or sum(i.file_size for i in zf.infolist()) > 64 * 1024 * 1024:
+        return [ParsedAccount(label="imported", cookies_text="", error="archive too large")]
+
     # Group entries by their folder. A flat zip (every file at the root)
     # ends up with one group per file, which is what we want: one cookies
     # file = one account.
@@ -139,7 +141,7 @@ def _parse_zip(data: bytes) -> list[ParsedAccount]:
             fname = info.filename.split("/")[-1].lower()
             try:
                 raw = zf.read(info)
-            except zipfile.BadZipFile:
+            except (zipfile.BadZipFile, RuntimeError, NotImplementedError):
                 continue
             if fname.endswith(("meta.json",)) and not meta:
                 try:
@@ -183,6 +185,9 @@ def import_rows(db: Session, rows: list[ParsedAccount], *, profile_id: int | Non
     for row in rows:
         if row.error or not row.cookies_text:
             errors.append({"label": row.label, "error": row.error or "no cookies"})
+            continue
+        if row.proxy and (len(row.proxy) > 300 or not browser.parse_proxy(row.proxy)):
+            errors.append({"label": row.label, "error": "invalid proxy"})
             continue
         a = Account(platform=platform, profile_id=profile_id, method="web",
                     name=row.label, proxy=row.proxy or "",
@@ -297,6 +302,9 @@ def _run_bulk(task_id: str) -> None:
             if acc is None:
                 task.failed.append({"id": aid, "error": "not found"})
                 continue
+            if acc.paused or safety.cooling(acc) or acc.status in ("expired", "error", "checking"):
+                task.failed.append({"id": aid, "error": "account on hold or unavailable"})
+                continue
             if acc.platform != "tiktok":
                 task.failed.append({"id": aid, "error": "only TikTok for now"})
                 continue
@@ -376,8 +384,7 @@ def distribute_proxies(db: Session, account_ids: list[int], proxies: list[str],
     roundrobin  cycle through the proxies so every account has one, even
                 if there are fewer proxies than accounts (shared IP; the
                 per-address throttle already spaces those posts out)
-    pool        every account receives the whole list and rotates through
-                it on errors (one per account is still the main one)
+    pool        store the supplied list with the first entry selected
 
     Returns a short report with the assignments actually made."""
     if mode not in ("one_each", "roundrobin", "pool"):
@@ -405,9 +412,9 @@ def distribute_proxies(db: Session, account_ids: list[int], proxies: list[str],
             acc.proxy = proxies[0]
         opts["proxy_index"] = 0
         acc.options = opts
-        db.commit()
-        assignments.append({"id": aid, "proxy": opts["proxies"][0]})
+        assignments.append({"id": aid})
         updated += 1
+    db.commit()
     return {"updated": updated, "assignments": assignments, "mode": mode,
             "pool_size": len(proxies)}
 

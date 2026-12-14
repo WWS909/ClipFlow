@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import html
 import hmac
 import mimetypes
 import re
@@ -27,7 +28,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import (auth, browser, channel_checks, core, farm, jobs, montage, pipeline,
+from . import (auth, browser, channel_checks, core, direct, farm, jobs, montage, pipeline,
                profiles, safety, scheduler, sources, tg, updates)
 from .config import settings as env
 from .db import get_db
@@ -56,7 +57,7 @@ def _check(kind: str, ident: str, e: int, s: str) -> None:
         raise HTTPException(403, "bad link")
 
 
-@router.get("/media/{kind}/{ident}")
+@router.api_route("/media/{kind}/{ident}", methods=["GET", "HEAD"])
 def media(kind: str, ident: str, e: int = 0, s: str = "", db: Session = Depends(get_db)):
     _check(kind, ident, e, s)
     path: str = ""
@@ -110,11 +111,15 @@ def new_profile_id(user: dict, db: Session) -> int:
 
 # ------------------------------------------------------------------ views
 def account_view(a: Account, *, include_proxy: bool = True) -> dict:
-    opts = dict(a.options or {})
-    if not include_proxy:
-        opts.pop("proxy_pool", None)
+    public = ("per_day", "own_brand", "warmup", "warmup_start", "pause_on_low_reach", "reach_min",
+              "low_reach", "reach_decline")
+    opts = {k: v for k, v in (a.options or {}).items() if k in public}
+    proxy = safety.active_proxy(a) if include_proxy else ""
+    address = (browser.parse_proxy(proxy) or {}).get("server", "")
     return {"id": a.id, "profile_id": a.profile_id, "platform": a.platform, "method": a.method, "name": a.name, "handle": a.handle,
-            "proxy": a.proxy if include_proxy else "", "status": a.status, "status_note": a.status_note, "checked_at": a.checked_at,
+            "proxy": address, "has_proxy": bool(proxy),
+            "hold_reason": a.hold_reason if a.paused or safety.cooling(a) else "",
+            "hold_locked": safety.locked(a), "status": a.status, "status_note": a.status_note, "checked_at": a.checked_at,
             "paused": a.paused, "options": opts, "signed": browser.has_session(a.id)
             if a.method == "web" else bool((a.api or {}).get("access_token")),
             "api_mode": (a.api or {}).get("mode", "inbox"), "api_privacy": (a.api or {}).get("privacy", ""),
@@ -167,6 +172,7 @@ def post_view(db: Session, p: Post) -> dict:
             wait = "previous_part"
     return {"id": p.id, "clip_id": p.clip_id, "channel_id": p.channel_id, "account_id": p.account_id,
             "account": pipeline._account_label(acc), "platform": acc.platform if acc else "",
+            "direct_review": direct.enabled(acc) and (p.status != "scheduled" or not direct.approved(p)),
             "tiktok_inbox": bool(acc and acc.platform == "tiktok" and acc.method == "api"
                                  and (p.status == "draft" or (acc.api or {}).get("mode", "inbox") == "inbox")),
             "caption": p.caption, "status": p.status, "scheduled_at": p.scheduled_at, "wait": wait,
@@ -176,6 +182,7 @@ def post_view(db: Session, p: Post) -> dict:
             "checking_tiktok": pipeline.checking_tiktok(p),
             "tracking_tiktok_draft": p.status == "draft" and p.tiktok_check_until > now(),
             "url": p.remote_url, "title": item.title if item else "",
+            "has_metrics": bool(p.stats_at and (p.stats_at == p.stats_attempt_at or p.views)),
             "views": p.views, "likes": p.likes, "comments": p.comments,
             "part": clip.part if clip else 1, "parts": clip.parts if clip else 1,
             "duration": clip.duration if clip else 0,
@@ -234,11 +241,15 @@ def home(user: dict = Depends(viewer), db: Session = Depends(get_db)):
         if a.status == "expired" and not a.paused:
             warnings.append({"code": "expired", "arg": pipeline._account_label(a)})
     for a in accounts:
-        if safety.cooling(a):
+        if a.hold_reason == "review":
+            warnings.append({"code": "review", "arg": pipeline._account_label(a)})
+        elif safety.cooling(a):
             warnings.append({"code": "cooldown", "arg": pipeline._account_label(a)
                              + " · " + core.fmt_time(a.cooldown_until, db)})
         elif (a.options or {}).get("low_reach"):
             warnings.append({"code": "low_reach", "arg": pipeline._account_label(a)})
+        elif (a.options or {}).get("reach_decline"):
+            warnings.append({"code": "decline", "arg": pipeline._account_label(a)})
     for label in safety.shared_addresses(list(accounts)):
         warnings.append({"code": "shared_ip", "arg": label})
     forum_profiles = db.scalars(scoped(select(Profile), Profile.id, user)).all()
@@ -640,6 +651,29 @@ def post_details(db: Session, post: Post, user: dict) -> dict:
             "can_check_tiktok": can_check}
 
 
+@router.post("/api/app/posts/{pid}/creator")
+def creator_options(pid: int, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    post = own_ch(user, db, db.get(Post, pid))
+    own(user, post.account)
+    return direct.creator(db, post)
+
+
+@router.post("/api/app/posts/{pid}/direct")
+def direct_approve(pid: int, body: direct.Approval, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    post = own_ch(user, db, db.get(Post, pid))
+    own(user, post.account)
+    if pipeline.checking_tiktok(post) or (pipeline.post_needs_review(post) and not body.checked_platform):
+        raise HTTPException(409, "Check the original upload first")
+    choices = direct.choices(db, post, body, user["id"])
+    if not pipeline.schedule_post(db, post, at=now() if body.at_once else 0,
+                                  choices=choices, caption=body.caption, restart=True, checked=True):
+        raise HTTPException(409, "Reopen the post")
+    if post.tg_message:
+        tg.edit_markup(post.tg_chat, post.tg_message, None)
+    db.refresh(post)
+    return post_view(db, post)
+
+
 @router.post("/api/app/posts/{pid}/check-tiktok")
 def post_check_tiktok(pid: int, user: dict = Depends(editor), db: Session = Depends(get_db)):
     post = own_ch(user, db, db.get(Post, pid))
@@ -687,6 +721,9 @@ def post_action(pid: int, body: PostAction, user: dict = Depends(editor), db: Se
         if not body.checked_platform:
             raise HTTPException(409, "Check the account for the original upload before retrying")
         checked = True
+    if a in ("approve", "now", "retry", "reschedule") and direct.enabled(p.account) and (
+            p.status != "scheduled" or not direct.approved(p)):
+        raise HTTPException(409, "Confirm TikTok Direct Post for this video first")
     if a in ("approve", "now") and p.status == "approval":
         pipeline.approve_clip(db, p.clip_id, at_once=(a == "now"))
         if p.tg_message:
@@ -729,11 +766,11 @@ class AccountIn(BaseModel):
     platform: str = "tiktok"
     method: str = "web"
     name: str = Field(default="", max_length=120)
-    proxy: str = Field(default="", max_length=300)
+    proxy: str | None = Field(default=None, max_length=300)
     paused: bool = False
     options: dict = Field(default_factory=dict)
     api_mode: str = "inbox"
-    api_privacy: str = "PUBLIC_TO_EVERYONE"
+    api_privacy: str | None = None
 
 
 def _apply_account(a: Account, body: AccountIn) -> None:
@@ -743,13 +780,18 @@ def _apply_account(a: Account, body: AccountIn) -> None:
         raise HTTPException(400, "the API way exists for TikTok only")
     if body.proxy and not browser.parse_proxy(body.proxy):
         raise HTTPException(400, "proxy: http://user:pass@host:port")
-    a.platform, a.method, a.name, a.proxy, a.paused = (body.platform, body.method, body.name.strip(),
-                                                       body.proxy.strip(), body.paused)
+    if a.paused and not body.paused and a.hold_reason in ("review", "reach"):
+        raise HTTPException(409, "Use Resume after reviewing this account")
+    a.platform, a.method, a.name, a.paused = body.platform, body.method, body.name.strip(), body.paused
     try:
         cap = max(0, min(50, int(body.options.get("per_day") or 0)))
     except (TypeError, ValueError):
         cap = 0
     old = dict(a.options or {})
+    if body.proxy is not None:
+        a.proxy = body.proxy.strip()
+        for key in ("proxies", "proxy_pool", "proxy_index"):
+            old.pop(key, None)
     warm = bool(body.options.get("warmup"))
     try:
         reach_min = max(0, min(100000, int(body.options.get("reach_min") or safety.REACH_MIN_VIEWS)))
@@ -761,7 +803,12 @@ def _apply_account(a: Account, body: AccountIn) -> None:
                  "low_reach": bool(old.get("low_reach"))}
     api = dict(a.api or {})
     api["mode"] = body.api_mode if body.api_mode in ("inbox", "direct") else "inbox"
-    api["privacy"] = body.api_privacy
+    if body.api_privacy is not None:
+        if body.api_privacy not in ("SELF_ONLY", "PUBLIC_TO_EVERYONE", "FOLLOWER_OF_CREATOR",
+                                    "MUTUAL_FOLLOW_FRIENDS"):
+            raise HTTPException(400, "Invalid privacy choice")
+        api["privacy"] = body.api_privacy
+    api.setdefault("privacy", "SELF_ONLY")
     a.api = api
 
 
@@ -769,6 +816,18 @@ def _apply_account(a: Account, body: AccountIn) -> None:
 def accounts(user: dict = Depends(viewer), db: Session = Depends(get_db)):
     q = scoped(select(Account).order_by(Account.id), Account.profile_id, user)
     return [account_view(a, include_proxy=auth.allowed(user["_role"], "admin")) for a in db.scalars(q).all()]
+
+
+@router.get("/api/app/accounts/{aid}/health")
+def account_health(aid: int, user: dict = Depends(viewer), db: Session = Depends(get_db)):
+    acc = own(user, db.get(Account, aid))
+    ts = now()
+    sent = pipeline.sent_times(db, acc, ts - 86400 + 1)
+    cap = pipeline.rolling_cap(acc)
+    pending = db.scalar(select(func.count(Post.id)).where(
+        Post.account_id == aid, Post.status == "failed", Post.needs_review.is_(True)))
+    return {"sent": len(sent), "cap": cap, "available_at": scheduler.rolling_block(sent, ts, cap),
+            "pending": pending, "reach": safety.reach_report(db, acc)}
 
 
 @router.post("/api/app/accounts")
@@ -819,10 +878,8 @@ async def account_check(aid: int, user: dict = Depends(admin), db: Session = Dep
 def account_resume(aid: int, user: dict = Depends(admin), db: Session = Depends(get_db)):
     """Lift a cool-down, a low-reach mark and a pause by hand."""
     a = own(user, db.get(Account, aid))
-    opts = dict(a.options or {})
-    opts["low_reach"] = False
-    a.options, a.cooldown_until, a.fails, a.paused = opts, 0, 0, False
-    db.commit()
+    if not safety.resume(db, a):
+        raise HTTPException(409, core.t(core.lang(db), "hold_locked", until=core.fmt_time(a.cooldown_until, db)))
     core.event(db, f"{pipeline._account_label(a)}: resumed by hand", "info")
     return account_view(a)
 
@@ -853,7 +910,7 @@ async def accounts_import_bulk(file: UploadFile = File(...), platform: str = For
     Also accepts a single cookies file."""
     if platform not in ("tiktok", "youtube"):
         raise HTTPException(400, "unknown platform")
-    data = await file.read()
+    data = await file.read(32 * 1024 * 1024 + 1)
     if len(data) > 32 * 1024 * 1024:
         raise HTTPException(400, "file is too big")
     rows = farm.parse_bulk(data, file.filename or "")
@@ -939,14 +996,15 @@ def accounts_distribute_proxies(body: ProxyDistributeIn, user: dict = Depends(ad
 
     mode=one_each   first proxy to the first account, second to the second…
     mode=roundrobin cycle if there are fewer proxies than accounts
-    mode=pool       every account receives the whole list and rotates
-                    through it on network errors
+    mode=pool       store a list with the first address selected
     """
     if body.mode not in ("one_each", "roundrobin", "pool"):
         raise HTTPException(400, "unknown mode")
     proxies = farm.parse_proxy_list(body.text)
     if not proxies:
         raise HTTPException(400, "no proxies parsed")
+    if any(len(p) > 300 or not browser.parse_proxy(p) for p in proxies):
+        raise HTTPException(400, "Invalid proxy list. Check the addresses and ports.")
     ids: list[int] = []
     for aid in body.account_ids:
         a = db.get(Account, aid)
@@ -1058,7 +1116,7 @@ def tiktok_callback(code: str = "", state: str = "", error: str = "", db: Sessio
     page = ("<!doctype html><meta name=viewport content='width=device-width'>"
             "<body style='background:#0b0b0f;color:#eee;font:16px system-ui;padding:32px'>{}</body>")
     if error or not entry or time.time() - entry[1] > 900:
-        return HTMLResponse(page.format("TikTok: " + (error or "link expired — start again in the app")),
+        return HTMLResponse(page.format("TikTok: " + html.escape(error or "link expired — start again in the app")),
                             status_code=400)
     a = db.get(Account, entry[0])
     if a is None:
@@ -1066,7 +1124,7 @@ def tiktok_callback(code: str = "", state: str = "", error: str = "", db: Sessio
     try:
         tokens = tiktok_api.exchange_code(code)
     except UploadError as e:
-        return HTMLResponse(page.format(str(e)), status_code=400)
+        return HTMLResponse(page.format(html.escape(str(e))), status_code=400)
     api = dict(a.api or {})
     api.update(tokens)
     a.api, a.status, a.status_note = api, "ok", ""
@@ -1290,10 +1348,7 @@ async def stats_refresh(user: dict = Depends(editor)):
     def go():
         from .db import SessionLocal
         with SessionLocal() as s:
-            for p in s.scalars(select(Post).where(Post.status == "published")).all():
-                p.stats_at = 0
-            s.commit()
-            return stats.refresh(s, limit=40, pause=0.5)
+            return stats.refresh(s, limit=40, pause=0.5, profile_ids=auth.profile_filter(user), force=True)
     return {"updated": await asyncio.to_thread(go)}
 
 
@@ -1341,7 +1396,7 @@ def events(level: str = "", channel: int = 0, before: int = 0, limit: int = Quer
 
 # ------------------------------------------------------------------ settings
 EDITABLE = ("timezone", "keep_days", "max_attempts", "lang", "notify_published", "report_hour",
-            "tiktok_client_key", "tiktok_client_secret")
+            "tiktok_client_key", "tiktok_client_secret", "tiktok_pull")
 
 
 @router.get("/api/app/settings")
@@ -1375,6 +1430,8 @@ class SettingsIn(BaseModel):
 
 @router.put("/api/app/settings")
 def settings_put(body: SettingsIn, user: dict = Depends(admin), db: Session = Depends(get_db)):
+    if body.values.get("tiktok_pull") == "1" and (not env.https or env.tunnel_metrics_url):
+        raise HTTPException(400, "TikTok URL transfer needs a stable verified HTTPS domain")
     for k, v in body.values.items():
         if k not in EDITABLE:
             continue

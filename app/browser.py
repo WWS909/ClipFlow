@@ -24,7 +24,7 @@ import threading
 import time
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from . import core, safety
 from .config import settings as env
@@ -56,14 +56,27 @@ def parse_proxy(value: str) -> dict | None:
         return None
     if "://" not in value:
         value = "http://" + value
-    u = urlparse(value)
-    if not u.hostname:
+    try:
+        u = urlparse(value)
+        if (u.scheme not in ("http", "https", "socks5", "socks4") or not u.hostname
+                or not u.port or u.path not in ("", "/") or u.params or u.query or u.fragment
+                or u.netloc.count("@") > 1 or ("@" in u.netloc and not u.username)
+                or "\\" in value or any(c.isspace() or ord(c) < 32 for c in value)):
+            return None
+        host = f"[{u.hostname}]" if ":" in u.hostname else u.hostname
+        out = {"server": f"{u.scheme}://{host}:{u.port}"}
+        if u.username:
+            out["username"], out["password"] = unquote(u.username), unquote(u.password or "")
+        return out
+    except ValueError:
         return None
-    out = {"server": f"{u.scheme}://{u.hostname}" + (f":{u.port}" if u.port else "")}
-    if u.username:
-        out["username"] = u.username
-        out["password"] = u.password or ""
-    return out
+
+
+def checked_proxy(value: str) -> dict | None:
+    config = parse_proxy(value)
+    if value and not config:
+        raise BrowserError("Invalid account proxy. Review the saved address.")
+    return config
 
 
 def launch_args() -> dict:
@@ -108,7 +121,7 @@ def open_context(pw, account):
     ctx = None
     try:
         ctx = pw.chromium.launch_persistent_context(
-            str(profile_dir(account.id)), proxy=parse_proxy(safety.active_proxy(account)),
+            str(profile_dir(account.id)), proxy=checked_proxy(safety.active_proxy(account)),
             viewport=VIEWPORT, accept_downloads=False, **launch_args())
         state = session_file(account.id)
         if state.exists():
@@ -292,7 +305,7 @@ class RemoteSession:
             with sync_playwright() as pw:
                 browser = pw.chromium.launch(**launch_args())
                 try:
-                    ctx = browser.new_context(viewport=LOGIN_VIEWPORT, proxy=parse_proxy(self.proxy),
+                    ctx = browser.new_context(viewport=LOGIN_VIEWPORT, proxy=checked_proxy(self.proxy),
                                               accept_downloads=False)
                     page = ctx.pages[0] if ctx.pages else ctx.new_page()
                     try:

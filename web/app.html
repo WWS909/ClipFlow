@@ -173,6 +173,16 @@ button.item:active { background: var(--panel-2); }
 .stats > button + button::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 1px; background: var(--line); }
 .stats b { display: block; font: 600 20px var(--mono); font-variant-numeric: tabular-nums; }
 .stats span { font-size: 12px; color: var(--muted); }
+.monitor { margin-top: 12px; padding: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); }
+.monitor .row { justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.monitor .rail { height: 5px; background: var(--line-2); border-radius: 6px; margin: 10px 0; overflow: hidden; }
+.monitor .rail i { display: block; height: 100%; background: var(--accent-text); border-radius: inherit; }
+.monitor .readings { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 9px; }
+.monitor .readings span { background: var(--panel-2); text-align: center; padding: 8px 0; border-radius: 8px; font: 500 14px var(--mono); }
+.monitor .cap { margin: 7px 0 0; }
+.monitor .trend { padding-top: 12px; border-top: 1px solid var(--line); margin-top: 12px; }
+.monitor .btn { margin-top: 10px; }
+.monitor .signal { color: var(--danger); }
 .farmcard { display: block; width: 100%; text-align: left; margin-top: 10px; padding: 12px 14px;
             border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel); cursor: pointer; color: inherit; }
 .hbar { display: flex; height: 8px; border-radius: 6px; overflow: hidden; gap: 2px; }
@@ -373,7 +383,7 @@ ru: {
   farm_proxy_mode: "Режим",
   farm_proxy_one: "По одному на аккаунт",
   farm_proxy_rr: "По кругу",
-  farm_proxy_pool: "Все — пул (ротация при ошибке)",
+  farm_proxy_pool: "Сохранить список, использовать первый адрес",
   farm_proxies_done: "Разложено на {n} аккаунтов.",
   search_accs: "Поиск по имени",
   make_banner: "Сделать баннер",
@@ -384,14 +394,14 @@ ru: {
   banner_render: "Создать",
   banner_created: "Баннер создан",
   add_account: "Новый аккаунт", platform: "Площадка", method: "Способ", web: "Через браузер", api: "Официальный API",
-  proxy: "Прокси", proxy_hint: "http://логин:пароль@адрес:порт — нужен, если сервер в России",
+  proxy: "Прокси", proxy_hint: "Только доверенный адрес. Пустое поле оставляет настройки без изменений.",
   own_brand: "Отмечать как продвижение своего бизнеса", sign_in: "Войти", import_cookies: "Импорт cookies",
   check: "Проверить", paused_acc: "Аккаунт на паузе", signed: "вход сохранён", not_signed: "не выполнен вход",
   st_ok: "работает", st_expired: "вход слетел", st_new: "не проверен", st_error: "ошибка",
   farm_health: "Аккаунты", h_ok: "живые", h_expired: "слетели", h_cooldown: "на паузе", h_paused: "стоп", h_low_reach: "охват", h_new: "новые",
-  web_warn: "Загрузка через браузер нарушает правила площадки: аккаунт могут ограничить. Проверь сначала на запасном.",
+  web_warn: "Браузерная отправка может привести к ограничениям. Для TikTok используй официальный API и проверяй черновик перед публикацией.",
   api_hint: "Нужно приложение на developers.tiktok.com и ключи в Настройках. Без проверки TikTok посты будут приватными, а режим «Черновик» кладёт видео во входящие TikTok — опубликуешь одним нажатием.",
-  api_mode: "Режим", inbox: "Черновик во входящих", direct: "Сразу публиковать", connect_tiktok: "Подключить TikTok",
+  api_mode: "Режим", inbox: "Черновик во входящих", direct: "Прямая публикация", connect_tiktok: "Подключить TikTok",
   cookies_title: "Импорт cookies", cookies_hint: "Вставь cookies.txt или JSON из расширения Cookie-Editor, выгруженные со страницы, где ты вошёл в аккаунт.",
   remote_title: "Вход в аккаунт", type_here: "Текст для поля", send: "Ввести",
   remote_hint: "Нажимай прямо на картинку. Когда войдёшь — «Готово».",
@@ -421,6 +431,7 @@ ru: {
   timezone: "Часовой пояс", keep_days: "Хранить файлы, дней", max_attempts: "Попыток публикации",
   interface_lang: "Язык", notify_published: "Сообщать о каждой публикации", tiktok_api: "TikTok API",
   client_key: "Client key", client_secret: "Client secret", redirect: "Redirect URI для TikTok",
+  pull_video: "Получение видео по ссылке", pull_hint: "Включи после проверки постоянного HTTPS-домена в TikTok. Ссылка на ролик из очереди действует 2 часа.",
   downloads: "Скачивание", dl_cookies: "Cookies для скачивания", dl_cookies_hint: "Если YouTube просит войти с адреса сервера: вставь cookies.txt с youtube.com.",
   update_ytdlp: "Обновить yt-dlp", tools: "На сервере", group_none: "Группа не подключена",
   group_steps: "1. Создай группу и включи в ней «Темы».\n2. Добавь бота и сделай админом с правом «Управление темами».\n3. Напиши в группе /setup.",
@@ -491,17 +502,35 @@ ru: {
   stats: "Статистика", comments: "комментариев", views: "просмотров", views_cap: "Просмотры", likes: "лайков", posts_n: "постов", week_views: "Просмотры за 7 дней",
   days7: "7 дней", days30: "30 дней", top_posts: "Лучшие посты", by_channel: "По каналам", by_account: "По аккаунтам",
   ab_test: "A/B баннеров", avg_views: "в среднем", best: "лучше", refresh_stats: "Обновить цифры", no_stats: "Пока нечего считать — цифры появятся после первых публикаций.",
-  approve_all: "Одобрить все", today: "Сегодня", tomorrow: "Завтра", acc_per_day: "Не больше постов в день", acc_per_day_hint: "0 — как в расписании канала",
+  approve_all: "Одобрить все", today: "Сегодня", tomorrow: "Завтра", acc_per_day: "Лимит отправок за 24 часа", acc_per_day_hint: "Общий для всех каналов, включая черновики. 0 — без дополнительного лимита",
   variants: "Варианты для A/B", variants_hint: "Ролики получают баннеры по очереди; какой лучше — видно в Статистике.",
   report_hour: "Отчёт за день, час", report_hour_hint: "-1 — не присылать", report_now: "Прислать отчёт сейчас",
   jobs: "Фоновые задачи", job_ok: "ок",
-  w_cooldown: "На паузе после ошибок: {arg}", w_low_reach: "Почти нет просмотров: {arg} — похоже на теневой бан, сделай перерыв",
-  w_shared_ip: "{arg} выходят с одного адреса — дай каждому аккаунту свой прокси",
-  safety: "Безопасность", warmup: "Прогрев нового аккаунта", warmup_hint: "Первая неделя — 1 пост в день, вторая — 2, дальше как в расписании. Перед подключением аккаунт стоит вести вручную пару недель.",
+  w_cooldown: "На паузе после ошибок: {arg}", w_low_reach: "{arg} · просмотры четырёх роликов ниже порога",
+  w_shared_ip: "{arg} используют общий адрес. Расписание учитывает интервал между отправками.",
+  w_review: "{arg} · проверь ограничения на площадке", w_decline: "{arg} · просмотры снизились относительно предыдущих роликов",
+  health_sent: "Отправки за 24 часа", health_wait: "Следующее место в лимите освободится {t}.",
+  health_reach: "Просмотры", health_sample: "Есть данные по {n} из 4", health_numbers: "Последние 4 ролика старше суток, от старого к новому. Прочерк означает, что данных нет.",
+  health_trend: "Медиана за 24–36 ч", health_baseline: "Раньше {b} · сейчас {c}", health_alert: "Падение просмотров само по себе не подтверждает блокировку.",
+  health_check_tiktok: "Проверь входящие TikTok и допуск роликов к рекомендациям в аналитике.",
+  health_check_youtube: "Открой YouTube Studio и проверь ограничения роликов в разделе «Контент».",
+  health_pending: "Проверить отправки · {n}", health_unavailable: "Не удалось получить статистику аккаунта.",
+  hold_quota: "Достигнут лимит площадки", hold_rate: "Площадка просит подождать", hold_review: "Нужна ручная проверка",
+  hold_failures: "Несколько ошибок подряд", hold_reach: "Пауза из-за низких просмотров",
+  resume_confirm: "Ты проверил уведомления площадки и убедился, что публикация разрешена?",
+  forget_proxy: "Убрать сохранённый прокси и список", privacy_label: "Кто видит ролик", only_me: "Только я", followers: "Подписчики",
+  mutual: "Друзья", everyone: "Все", allow_comments: "Комментарии", allow_duet: "Дуэты", allow_stitch: "Сшивание",
+  direct_hint: "Каждый ролик нужно подтвердить в очереди Mini App. Там же выбери аудиторию и маркировку рекламы.",
+  disclose: "Рекламный контент", my_brand: "Мой бренд", partner_brand: "Сторонний бренд", branded_note: "Для партнёрства выбери «Все» или «Друзья».",
+  disclosure_hint: "Укажи, чей бренд продвигаешь.", label_paid: "Метка «Платное партнёрство»", label_organic: "Метка «Рекламный контент»",
+  post_consent: "Разрешаю отправить этот ролик в TikTok", choose_audience: "Выбери аудиторию",
+  direct_processing: "После публикации обработка ролика может занять несколько минут.", acknowledge: "Скрыть сигнал",
+  no_metrics: "Статистика пока недоступна",
+  safety: "Безопасность", warmup: "Постепенное увеличение лимита", warmup_hint: "Первая неделя — 1 пост в день, вторая — 2, дальше как в расписании. Это локальный лимит ClipFlow.",
   warmup_day: "прогрев: день {d} из {t}", cooldown_until: "пауза до {t}", low_reach_tag: "мало просмотров",
-  pause_low: "Ставить на паузу, если почти нет просмотров", reach_min: "«Почти нет» — меньше просмотров за пост",
+  pause_low: "Пауза после 4 роликов ниже порога", reach_min: "Порог просмотров на ролик",
   resume_acc: "Снять паузу", delay: "Ждать после выхода оригинала, мин", delay_hint: "Пусть исходный ролик наберёт просмотры первым. 0 — не ждать.",
-  tags_many: "Больше 5 хэштегов TikTok может принять за спам", stats_hint: "Цифры берутся с открытых страниц постов раз в несколько часов.",
+  tags_many: "Проверь, что все хэштеги относятся к ролику", stats_hint: "Цифры берутся с открытых страниц постов раз в несколько часов.",
 },
 en: {
   air: "On air", channels: "Channels", queue: "Queue", accounts: "Accounts", more: "More",
@@ -547,7 +576,7 @@ en: {
   farm_proxy_mode: "Mode",
   farm_proxy_one: "One per account",
   farm_proxy_rr: "Round-robin",
-  farm_proxy_pool: "All as a pool (rotate on error)",
+  farm_proxy_pool: "Save list, use first address",
   farm_proxies_done: "Spread across {n} accounts.",
   search_accs: "Search by name",
   make_banner: "Make a banner",
@@ -558,14 +587,14 @@ en: {
   banner_render: "Make",
   banner_created: "Banner created",
   add_account: "New account", platform: "Platform", method: "Way", web: "Through the browser", api: "Official API",
-  proxy: "Proxy", proxy_hint: "http://user:pass@host:port — needed when the server is where the site is blocked",
+  proxy: "Proxy", proxy_hint: "Use a trusted address only. Leave blank to keep current settings.",
   own_brand: "Mark as promoting own business", sign_in: "Sign in", import_cookies: "Import cookies",
   check: "Check", paused_acc: "Account paused", signed: "signed in", not_signed: "not signed in",
   st_ok: "working", st_expired: "sign-in expired", st_new: "not checked", st_error: "error",
   farm_health: "Accounts", h_ok: "alive", h_expired: "expired", h_cooldown: "cooling", h_paused: "stopped", h_low_reach: "reach", h_new: "new",
-  web_warn: "Uploading through the browser is against the platform's rules: the account can be limited. Try a spare one first.",
+  web_warn: "Browser uploads can lead to restrictions. For TikTok, use the official API and review drafts before posting.",
   api_hint: "Needs an app at developers.tiktok.com and its keys in Settings. Until TikTok audits it posts are private; Draft mode puts videos in the TikTok inbox to publish with one tap.",
-  api_mode: "Mode", inbox: "Draft in the inbox", direct: "Publish at once", connect_tiktok: "Connect TikTok",
+  api_mode: "Mode", inbox: "Draft in the inbox", direct: "Direct Post", connect_tiktok: "Connect TikTok",
   cookies_title: "Import cookies", cookies_hint: "Paste cookies.txt or the JSON of Cookie-Editor exported from a page where you are signed in.",
   remote_title: "Sign in", type_here: "Text for the field", send: "Type",
   remote_hint: "Tap right on the picture. When you are in, press Done.",
@@ -595,6 +624,7 @@ en: {
   timezone: "Time zone", keep_days: "Keep files, days", max_attempts: "Publishing tries",
   interface_lang: "Language", notify_published: "Tell about every post", tiktok_api: "TikTok API",
   client_key: "Client key", client_secret: "Client secret", redirect: "Redirect URI for TikTok",
+  pull_video: "Pull videos from URL", pull_hint: "Enable after verifying your permanent HTTPS domain with TikTok. A queued video link expires in 2 hours.",
   downloads: "Downloads", dl_cookies: "Download cookies", dl_cookies_hint: "When YouTube asks the server to sign in: paste cookies.txt from youtube.com.",
   update_ytdlp: "Update yt-dlp", tools: "On the server", group_none: "No group connected",
   group_steps: "1. Create a group and turn on Topics.\n2. Add the bot as an admin allowed to manage topics.\n3. Send /setup in the group.",
@@ -665,17 +695,35 @@ en: {
   stats: "Statistics", comments: "comments", views: "views", views_cap: "Views", likes: "likes", posts_n: "posts", week_views: "Views in 7 days",
   days7: "7 days", days30: "30 days", top_posts: "Top posts", by_channel: "By channel", by_account: "By account",
   ab_test: "Banner A/B", avg_views: "on average", best: "better", refresh_stats: "Refresh numbers", no_stats: "Nothing to count yet — numbers come after the first posts.",
-  approve_all: "Approve all", today: "Today", tomorrow: "Tomorrow", acc_per_day: "At most posts a day", acc_per_day_hint: "0 — as the channel's schedule says",
+  approve_all: "Approve all", today: "Today", tomorrow: "Tomorrow", acc_per_day: "Upload limit per 24 hours", acc_per_day_hint: "Across all channels, including drafts. 0 means no extra cap",
   variants: "Variants for A/B", variants_hint: "Videos take the banners in turn; Statistics shows which works better.",
   report_hour: "Daily report, hour", report_hour_hint: "-1 — none", report_now: "Send the report now",
   jobs: "Background jobs", job_ok: "ok",
-  w_cooldown: "Paused after failures: {arg}", w_low_reach: "Almost no views: {arg} — looks like a shadow ban, take a break",
-  w_shared_ip: "{arg} go out through one address — give every account its own proxy",
-  safety: "Safety", warmup: "Warm up a new account", warmup_hint: "First week 1 post a day, second week 2, then as the schedule says. Run the account by hand for a couple of weeks before connecting it.",
+  w_cooldown: "Paused after failures: {arg}", w_low_reach: "{arg} · four posts below the views threshold",
+  w_shared_ip: "{arg} share a connection. Scheduling spaces their uploads.",
+  w_review: "{arg} · check platform restrictions", w_decline: "{arg} · views declined compared with previous posts",
+  health_sent: "Uploads in 24 hours", health_wait: "Next slot under this cap opens at {t}.",
+  health_reach: "Views", health_sample: "Data for {n} of 4", health_numbers: "Last 4 posts over a day old, oldest first. A dash means no data.",
+  health_trend: "Median at 24–36 h", health_baseline: "Previous {b} · recent {c}", health_alert: "A drop in views alone does not confirm a restriction.",
+  health_check_tiktok: "Check your TikTok inbox and recommendation eligibility in analytics.",
+  health_check_youtube: "Check video restrictions on the Content page in YouTube Studio.",
+  health_pending: "Review uploads · {n}", health_unavailable: "Account statistics unavailable.",
+  hold_quota: "Platform quota reached", hold_rate: "Platform requested a delay", hold_review: "Manual review required",
+  hold_failures: "Repeated failures", hold_reach: "Paused for low views",
+  resume_confirm: "Have you checked the platform notices and confirmed you may resume posting?",
+  forget_proxy: "Remove saved proxy and list", privacy_label: "Who can watch", only_me: "Only me", followers: "Followers",
+  mutual: "Friends", everyone: "Everyone", allow_comments: "Comments", allow_duet: "Duet", allow_stitch: "Stitch",
+  direct_hint: "Confirm each video in the Mini App queue. Select visibility and commercial disclosures there.",
+  disclose: "Commercial content", my_brand: "Your brand", partner_brand: "Branded content", branded_note: "Paid partnerships require Everyone or Friends.",
+  disclosure_hint: "Select whose brand you promote.", label_paid: "Label · Paid partnership", label_organic: "Label · Promotional content",
+  post_consent: "I authorize uploading this video to TikTok", choose_audience: "Select an audience",
+  direct_processing: "After posting, your video may take a few minutes to appear.", acknowledge: "Dismiss alert",
+  no_metrics: "Statistics unavailable",
+  safety: "Safety", warmup: "Gradually increase the cap", warmup_hint: "First week 1 post a day, second week 2, then as the schedule says. This cap is local to ClipFlow.",
   warmup_day: "warm-up: day {d} of {t}", cooldown_until: "paused until {t}", low_reach_tag: "low views",
-  pause_low: "Pause when posts get almost no views", reach_min: "\"Almost no\" — fewer views per post than",
+  pause_low: "Pause after 4 posts below the threshold", reach_min: "\"Almost no\" — fewer views per post than",
   resume_acc: "Lift the pause", delay: "Wait after the original is out, min", delay_hint: "Let the original get its views first. 0 — no wait.",
-  tags_many: "More than 5 hashtags may look like spam to TikTok", stats_hint: "Numbers come from the posts' public pages every few hours.",
+  tags_many: "Check that every hashtag matches the clip", stats_hint: "Numbers come from the posts' public pages every few hours.",
 }};
 let LANG = ((tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code) || "ru").startsWith("ru") ? "ru" : "en";
 const t = (k, vars) => { let s = (T[LANG] && T[LANG][k]) || T.ru[k] || k; if (vars) for (const [a, b] of Object.entries(vars)) s = s.replace("{" + a + "}", b); return s; };
@@ -1064,12 +1112,74 @@ async function viewQueue(quiet = false) {
   list.innerHTML = (itemRows ? `<div class="section"><div class="head"><h2>${status === "failed" ? t("items_failed") : t("processing_now")}</h2></div><div class="list">${itemRows}</div></div>` : "") + body + pager;
 }
 
+async function directForm(sh, p) {
+  const box = $("#direct-review", sh);
+  if (!box) return;
+  let info;
+  try { info = await api(`/api/app/posts/${p.id}/creator`, {body:{}}); }
+  catch (error) { box.textContent = error.message; return; }
+  if (!sh.isConnected) return;
+  const labels = {SELF_ONLY:"only_me", MUTUAL_FOLLOW_FRIENDS:"mutual", PUBLIC_TO_EVERYONE:"everyone", FOLLOWER_OF_CREATOR:"followers"};
+  const controls = ["allow_comments", "allow_duet", "allow_stitch"];
+  box.innerHTML = `<div class="head"><h2>TikTok · ${esc(info.name)}</h2></div>
+    <div class="list">
+      ${sel("privacy",t("privacy_label"),"",[["",t("choose_audience")], ...info.audiences.map(v=>[v,t(labels[v])])])}
+      ${controls.map(k => sw(k,false,t(k))).join("")}
+      ${sw("disclosure",false,t("disclose"))}
+      <div id="brand-types" hidden>${sw("own_brand", false, t("my_brand"))}${sw("branded", false, t("partner_brand"), t("branded_note"))}
+        <div class="field small muted" id="brand-note"></div></div>
+    </div>
+    <div class="list section">${sw("consent",false,t("post_consent"))}</div>
+    <p class="cap" id="music-consent"></p><p class="cap">${t("direct_processing")}</p>
+    <div class="btns section"><button class="btn primary" type="submit" disabled>${t("publish")}</button>
+    <button class="btn" type="submit" value="now" disabled>${t("publish_now")}</button></div>`;
+  const f = box.elements, review = $("[name=checked_platform]", sh);
+  for (const key of info.disabled) {
+    f[key].disabled = true;
+    f[key].closest("label").style.opacity = ".5";
+  }
+  let sending = false;
+  function sync() {
+    const disclosure = f.disclosure.checked;
+    $("#brand-types",box).hidden = !disclosure;
+    if (!disclosure) f.own_brand.checked = f.branded.checked = false;
+    f.branded.disabled = !!f.privacy.value && !["PUBLIC_TO_EVERYONE","MUTUAL_FOLLOW_FRIENDS"].includes(f.privacy.value);
+    for (const opt of f.privacy.options) opt.disabled = f.branded.checked && !["PUBLIC_TO_EVERYONE","MUTUAL_FOLLOW_FRIENDS"].includes(opt.value);
+    $("#brand-note",box).textContent = t(f.branded.checked ? "label_paid" : f.own_brand.checked ? "label_organic" : "disclosure_hint");
+    const music = '<a class="accent" href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noopener">Music Usage Confirmation</a>';
+    const brand = '<a class="accent" href="https://www.tiktok.com/legal/page/global/bc-policy/en" target="_blank" rel="noopener">Branded Content Policy</a>';
+    $("#music-consent",box).innerHTML = (LANG === "ru" ? "Публикуя видео, ты принимаешь условия TikTok " : "By posting, you agree to TikTok’s ") +
+      (f.branded.checked ? brand + (LANG === "ru" ? " и " : " and ") : "") + music + ".";
+    const ready = f.consent.checked && f.privacy.value && (!review || review.checked)
+      && (!disclosure || f.own_brand.checked || f.branded.checked);
+    box.querySelectorAll("button").forEach(b=>b.disabled = sending || !ready);
+  }
+  box.onchange = e => { if (e.target !== f.consent) f.consent.checked = false; sync(); };
+  $("#pcap",sh).oninput = () => { f.consent.checked = false; sync(); };
+  if (review) review.onchange = sync;
+  sync();
+  box.onsubmit = async (e) => {
+    e.preventDefault();
+    if (sending || e.submitter?.disabled) return;
+    sending = true; sync();
+    const body = {stamp:info.stamp, privacy:f.privacy.value, caption:$("#pcap",sh).value,
+      checked_platform:!!review?.checked, at_once:e.submitter?.value === "now"};
+    for (const key of [...controls,"disclosure","own_brand","branded","consent"]) body[key] = f[key].checked;
+    try {
+      await api(`/api/app/posts/${p.id}/direct`, {body});
+      toast(t("approved_toast")); if (stack.at(-1) === sh) closeSheet();
+      if (S.tab === "queue") viewQueue(); else if (S.tab === "air") viewAir();
+    } catch (error) { sending = false; sync(); fail(error); }
+  };
+}
+
 async function postSheet(id, p, statusMessage = "", captionDraft) {
   if (!p) {
     try { p = await api(`/api/app/posts/${id}`); } catch (e) { return fail(e); }
   }
   const editable = ["approval", "scheduled", "failed"].includes(p.status) && can("editor");
-  const canMove = editable && !p.needs_review && ["scheduled", "failed"].includes(p.status);
+  const reviewDirect = editable && p.direct_review && !p.checking_tiktok;
+  const canMove = editable && !reviewDirect && !p.needs_review && ["scheduled", "failed"].includes(p.status);
   const html = `<div class="wrap">
     ${p.channel_name ? `<div class="small muted ellipsis">${esc(p.channel_name)}</div>` : ""}
     ${p.video ? `<video class="player" src="${esc(p.video)}" controls playsinline preload="metadata" ${p.thumb ? `poster="${esc(p.thumb)}"` : ""}></video>` : ""}
@@ -1077,7 +1187,7 @@ async function postSheet(id, p, statusMessage = "", captionDraft) {
       <span class="mono small">${p.status === "published" ? when(p.published_at) : p.scheduled_at ? when(p.scheduled_at) : ""}</span></div>
     ${p.wait ? `<div class="notes"><div class="note">${icon("pause", "s")}${t("wait_" + p.wait)}</div></div>` : ""}
     ${p.tracking_tiktok_draft ? `<div class="notes"><div class="note">${t("tiktok_draft_tracking")}</div></div>` : ""}
-    ${p.status === "published" ? `<div class="stats" style="grid-template-columns:repeat(3,1fr)"><button><b>${num(p.views)}</b><span>${t("views")}</span></button><button><b>${num(p.likes)}</b><span>${t("likes")}</span></button><button><b>${num(p.comments)}</b><span>${t("comments")}</span></button></div>` : ""}
+    ${p.status === "published" && !p.has_metrics ? `<p class="cap">${t("no_metrics")}</p>` : p.status === "published" ? `<div class="stats" style="grid-template-columns:repeat(3,1fr)"><button><b>${num(p.views)}</b><span>${t("views")}</span></button><button><b>${num(p.likes)}</b><span>${t("likes")}</span></button><button><b>${num(p.comments)}</b><span>${t("comments")}</span></button></div>` : ""}
     ${p.error ? `<div class="notes"><div class="note ${p.status === "failed" ? "bad" : ""}">${icon("alert", "s")}<div style="word-break:break-word">${esc(p.error)}${p.attempts ? `<div class="tiny muted" style="margin-top:4px">${p.attempts} ${t("attempts")}</div>` : ""}</div></div></div>` : ""}
     ${p.shot ? `<div class="section"><div class="head"><h2>${t("screenshot")}</h2></div><img src="${esc(p.shot)}" alt="" style="width:100%;border-radius:12px;border:1px solid var(--line)"></div>` : ""}
     ${p.checking_tiktok ? `<div class="notes"><div class="note">${icon("alert", "s")}${t("tiktok_checking")}</div></div>`
@@ -1085,12 +1195,13 @@ async function postSheet(id, p, statusMessage = "", captionDraft) {
       ${editable ? `<div class="list">${sw("checked_platform", false, t("retry_checked"))}</div>` : ""}` : ""}
     <div class="section"><div class="list">
       ${p.youtube_heading ? `<label class="field"><span class="lbl">${t("youtube_heading")}</span><input id="pheading" maxlength="100" value="${esc(p.youtube_heading)}" ${editable ? "" : "readonly"}></label>` : ""}
-      <label class="field"><span class="lbl">${t(p.youtube_heading ? "youtube_description" : "caption")}</span><textarea id="pcap" rows="6" ${editable ? "" : "readonly"}>${esc(editable ? captionDraft ?? p.caption : p.caption)}</textarea></label></div>
+      <label class="field"><span class="lbl">${t(p.youtube_heading ? "youtube_description" : "caption")}</span><textarea id="pcap" rows="6" ${reviewDirect ? 'maxlength="2200"' : ""} ${editable ? "" : "readonly"}>${esc(editable ? captionDraft ?? p.caption : p.caption)}</textarea></label></div>
       ${p.tiktok_inbox ? `<p class="cap">${t("tiktok_draft_caption")}</p>` : ""}</div>
+    ${reviewDirect ? `<form id="direct-review" class="section"><div class="skeleton"></div></form>` : ""}
     <div class="section btns">
-      ${p.status === "approval" && editable ? `<button class="btn primary" data-pa="approve">${icon("check", "s")}${t("publish")}</button><button class="btn" data-pa="now">${t("publish_now")}</button>` : ""}
-      ${p.status === "scheduled" && editable && !p.wait ? `<button class="btn" data-pa="now">${t("publish_now")}</button>` : ""}
-      ${p.status === "failed" && editable && !p.checking_tiktok ? `<button class="btn primary" data-pa="retry" ${p.needs_review ? "disabled" : ""}>${icon("refresh", "s")}${t("retry")}</button>` : ""}
+      ${p.status === "approval" && editable && !reviewDirect ? `<button class="btn primary" data-pa="approve">${icon("check", "s")}${t("publish")}</button><button class="btn" data-pa="now">${t("publish_now")}</button>` : ""}
+      ${p.status === "scheduled" && editable && !reviewDirect && !p.wait ? `<button class="btn" data-pa="now">${t("publish_now")}</button>` : ""}
+      ${p.status === "failed" && editable && !reviewDirect && !p.checking_tiktok ? `<button class="btn primary" data-pa="retry" ${p.needs_review ? "disabled" : ""}>${icon("refresh", "s")}${t("retry")}</button>` : ""}
       ${editable ? `<button class="btn" data-pa="caption">${t("save_caption")}</button>
         ${p.checking_tiktok ? "" : `<button class="btn danger" data-pa="skip">${t("skip")}</button>`}` : ""}
       ${p.url ? `<a class="btn block" href="${esc(p.url)}" target="_blank" rel="noopener">${icon("link", "s")}${t("open_post")}</a>` : ""}
@@ -1136,7 +1247,8 @@ async function postSheet(id, p, statusMessage = "", captionDraft) {
     }
   };
   const checked = $("[name=checked_platform]", sh);
-  if (checked) checked.onchange = () => { $("[data-pa=retry]", sh).disabled = !checked.checked; };
+  if (reviewDirect) directForm(sh,p);
+  else if (checked) checked.onchange = () => { $("[data-pa=retry]", sh).disabled = !checked.checked; };
   sh.addEventListener("click", async (e) => {
     const b = e.target.closest("[data-pa]"); if (!b) return;
     busy(b, true);
@@ -1200,7 +1312,7 @@ async function viewAccounts() {
     return filtered.map(a => `<button class="item" data-account="${a.id}">
       <span class="adot" style="background:${accDot(a)}"></span>
       <div class="grow"><div class="row" style="gap:8px">${pdot(a.profile_id)}<span style="font-weight:600" class="ellipsis">${esc(a.handle || a.name || "#" + a.id)}</span><span class="tag">${a.platform === "tiktok" ? "TikTok" : "YouTube"}${a.method === "api" ? " API" : ""}</span></div>
-        <div class="sub ${a.status === "expired" || a.status === "error" || a.cooldown_until || a.low_reach ? "danger" : ""}">${t("st_" + a.status)}${a.paused ? " · " + t("paused_acc").toLowerCase() : ""}${a.cooldown_until ? " · " + t("cooldown_until", {t: when(a.cooldown_until)}) : ""}${a.low_reach ? " · " + t("low_reach_tag") : ""}${a.warmup ? " · " + t("warmup_day", {d: a.warmup[0], t: a.warmup[1]}) : ""}${a.proxy ? " · proxy" : ""}</div></div>${icon("chev", "chev")}</button>`).join("");
+        <div class="sub ${a.status === "expired" || a.status === "error" || a.cooldown_until || a.low_reach ? "danger" : ""}">${t("st_" + a.status)}${a.paused ? " · " + t("paused_acc").toLowerCase() : ""}${a.cooldown_until ? " · " + t("cooldown_until", {t: when(a.cooldown_until)}) : ""}${a.low_reach || a.options.reach_decline ? " · " + t("low_reach_tag") : ""}${a.warmup ? " · " + t("warmup_day", {d: a.warmup[0], t: a.warmup[1]}) : ""}${a.proxy ? " · proxy" : ""}</div></div>${icon("chev", "chev")}</button>`).join("");
   };
   const searchBar = S.accounts.length > 6
     ? `<label class="field" style="margin-top:10px"><input id="acc_q" placeholder="${t("search_accs")}" autocapitalize="off" spellcheck="false"></label>` : "";
@@ -1213,21 +1325,50 @@ async function viewAccounts() {
   if (q) q.oninput = () => { $("#acc_list").innerHTML = renderList(q.value) || `<div class="empty">${t("no_accounts_yet")}</div>`; };
 }
 
+async function renderHealth(a, el) {
+  try {
+    const h = await api(`/api/app/accounts/${a.id}/health`);
+    if (!el.isConnected) return;
+    const r = h.reach;
+    const values = [...Array(4 - r.views.length).fill(null), ...r.views];
+    const warning = r.low || r.decline || a.hold_reason === "review";
+    el.innerHTML = `<div class="row"><strong>${t("health_sent")}</strong><b class="mono">${h.sent}${h.cap ? " / " + h.cap : ""}</b></div>
+      ${h.cap ? `<div class="rail"><i style="width:${Math.min(100, 100*h.sent/h.cap)}%"></i></div>` : ""}
+      ${h.available_at ? `<p class="cap">${t("health_wait",{t:when(h.available_at)})}</p>` : ""}
+      ${a.hold_reason ? `<p class="small signal">${t("hold_" + a.hold_reason)}${a.cooldown_until ? " · " + t("cooldown_until",{t:when(a.cooldown_until)}) : ""}</p>` : ""}
+      <div class="row trend"><strong>${t("health_reach")}</strong><span class="small muted">${t("health_sample",{n:r.measured})}</span></div>
+      <div class="readings">${values.map(v => `<span class="${v === null ? "muted" : r.low ? "signal" : ""}">${v === null ? "—" : num(v)}</span>`).join("")}</div>
+      <p class="cap">${t("health_numbers")}</p>
+      ${r.change !== null ? `<div class="row trend"><strong>${t("health_trend")}</strong><b class="mono ${r.decline ? "signal" : ""}">${r.change > 0 ? "+" : ""}${r.change}%</b></div>
+        <p class="cap">${t("health_baseline",{b:r.baseline.toLocaleString(LANG), c:r.current.toLocaleString(LANG)})}</p>` : ""}
+      ${warning ? `<p class="small trend">${r.low || r.decline ? t("health_alert") + " " : ""}${t("health_check_" + a.platform)}</p>` : ""}
+      ${h.pending ? `<button type="button" class="btn block" id="review-uploads">${t("health_pending",{n:h.pending})}</button>` : ""}`;
+    const pending = $("#review-uploads",el);
+    if (pending) pending.onclick = () => {
+      Object.assign(queueFilter, {channel:0, account:a.id, page:0, search:""});
+      closeSheet(); S.qtab = "failed"; go("queue");
+    };
+  } catch { el.textContent = t("health_unavailable"); }
+}
+
 function accountSheet(id) {
-  const a = id ? S.accounts.find(x => x.id === id) : {platform: "tiktok", method: "web", name: "", proxy: "", paused: false, options: {warmup: true}, api_mode: "inbox", api_privacy: "PUBLIC_TO_EVERYONE"};
+  const a = id ? S.accounts.find(x => x.id === id) : {platform: "tiktok", method: "api", name: "", proxy: "", paused: false, options: {warmup: true}, api_mode: "inbox"};
   const ro = !can("admin");
-  const html = `<form class="wrap" id="acform" ${ro ? "inert" : ""}>
+  const html = `<form class="wrap" id="acform">
     ${id ? `<div class="list"><div class="item"><div class="grow"><div style="font-weight:600">${esc(accLabel(a))}</div><div class="sub ${a.status === "expired" ? "danger" : ""}">${t("st_" + a.status)} · ${a.signed ? t("signed") : t("not_signed")}${a.status_note ? " · " + esc(a.status_note) : ""}</div></div></div></div>` : ""}
+    ${id ? `<section class="monitor" id="health-panel" aria-live="polite"><div class="skeleton"></div></section>` : ""}
     ${id && !ro ? `<div class="section btns">${a.method === "web" ? `<button type="button" class="btn primary" data-act="login" data-id="${id}">${icon("key", "s")}${t("sign_in")}</button><button type="button" class="btn" data-act="cookies" data-id="${id}">${t("import_cookies")}</button>` : `<button type="button" class="btn primary" data-act="tiktok-auth" data-id="${id}">${t("connect_tiktok")}</button>`}
       <button type="button" class="btn" data-act="check" data-id="${id}">${icon("refresh", "s")}${t("check")}</button>
-      ${a.cooldown_until || a.low_reach || a.paused ? `<button type="button" class="btn" data-act="resume-acc" data-id="${id}">${t("resume_acc")}</button>` : ""}</div>` : ""}
-    <div class="section"><div class="head"><h2>${t("platform")}</h2></div>${seg("platform", a.platform, [["tiktok", "TikTok"], ["youtube", "YouTube"]])}</div>
+      ${!a.hold_locked && (a.cooldown_until || a.low_reach || a.paused) ? `<button type="button" class="btn" data-act="resume-acc" data-id="${id}">${t(a.paused || a.cooldown_until ? "resume_acc" : "acknowledge")}</button>` : ""}</div>` : ""}
+    <div ${ro ? "inert" : ""}><div class="section"><div class="head"><h2>${t("platform")}</h2></div>${seg("platform", a.platform, [["tiktok", "TikTok"], ["youtube", "YouTube"]])}</div>
     <div class="section" data-tt><div class="head"><h2>${t("method")}</h2></div>${seg("method", a.method, [["web", t("web")], ["api", t("api")]])}
       <p class="cap" data-api>${t("api_hint")}</p></div>
     <div class="section"><div class="list">${inp("name", t("name"), a.name, 'maxlength="120"')}
-      <div data-web>${inp("proxy", t("proxy"), a.proxy, 'placeholder="http://user:pass@1.2.3.4:8080" autocapitalize="off" spellcheck="false"').replace("</label>", `<div class="hint">${t("proxy_hint")}</div></label>`)}</div>
-      <div data-api>${sel("api_mode", t("api_mode"), a.api_mode, [["inbox", t("inbox")], ["direct", t("direct")]])}</div>
-      <div data-tt>${sw("own_brand", (a.options || {}).own_brand, t("own_brand"))}</div>
+      <div data-web>${inp("proxy", t("proxy"), "", `type="password" autocomplete="new-password" placeholder="${esc(a.proxy || "http://user:pass@host:port")}" autocapitalize="off" spellcheck="false"`).replace("</label>", `<div class="hint">${t("proxy_hint")}</div></label>`)}
+        ${a.has_proxy ? sw("clear_proxy", false, t("forget_proxy")) : ""}</div>
+      <div data-api>${sel("api_mode", t("api_mode"), a.api_mode, [["inbox", t("inbox")], ["direct", t("direct")]])}
+        <p data-direct class="field small muted">${t("direct_hint")}</p></div>
+      <div data-tt><div data-web>${sw("own_brand", (a.options || {}).own_brand, t("own_brand"))}</div></div>
       ${inp("per_day", t("acc_per_day"), (a.options || {}).per_day || 0, 'type="number" min="0" max="50" inputmode="numeric"').replace("</label>", `<div class="hint">${t("acc_per_day_hint")}</div></label>`)}
       ${sw("paused", a.paused, t("paused_acc"))}</div></div>
     <div class="section"><div class="head"><h2>${t("safety")}</h2></div><div class="list">
@@ -1235,18 +1376,23 @@ function accountSheet(id) {
       ${sw("pause_on_low_reach", (a.options || {}).pause_on_low_reach, t("pause_low"))}
       ${inp("reach_min", t("reach_min"), (a.options || {}).reach_min || 50, 'type="number" min="0" inputmode="numeric"')}</div></div>
     ${ro ? "" : `<div class="section"><button class="btn primary block" type="submit">${t("save")}</button></div>`}
-    ${profileSelect("accounts", a)}
+    ${profileSelect("accounts", a)}</div>
     ${id && !ro ? `<div class="section"><div class="list"><button type="button" class="item danger" data-act="del-account" data-id="${id}">${icon("trash")}<span class="grow">${t("delete")}</span></button></div></div>` : ""}
   </form>`;
   const sh = openSheet(id ? accLabel(a) : t("add_account"), html);
   const f = $("#acform", sh);
+  if (id) renderHealth(a, $("#health-panel", sh));
+  if (a.hold_locked) $("[data-act=check]", sh)?.setAttribute("disabled", "");
+  if (["review","reach"].includes(a.hold_reason)) f.paused.disabled = true;
+  if (f.clear_proxy) f.clear_proxy.onchange = () => { f.proxy.disabled = f.clear_proxy.checked; };
   const sync = () => { const tt = f.platform.value === "tiktok"; const apiM = tt && f.method.value === "api";
+    $("[data-direct]", f).hidden = !apiM || f.api_mode.value !== "direct";
     f.querySelectorAll("[data-tt]").forEach(el => el.hidden = !tt); f.querySelectorAll("[data-api]").forEach(el => el.hidden = !apiM); f.querySelectorAll("[data-web]").forEach(el => el.hidden = apiM); };
-  sync(); f.addEventListener("click", e => { if (e.target.closest("[data-seg]")) setTimeout(sync); });
+  sync(); f.api_mode.onchange = sync; f.addEventListener("click", e => { if (e.target.closest("[data-seg]")) setTimeout(sync); });
   f.addEventListener("submit", async (e) => {
     e.preventDefault(); const btn = f.querySelector("[type=submit]"); busy(btn, true);
-    const body = {platform: f.platform.value, method: f.platform.value === "tiktok" ? f.method.value : "web", name: f.name.value, proxy: f.proxy.value, paused: f.paused.checked,
-      options: {own_brand: f.own_brand.checked, per_day: +f.per_day.value || 0, warmup: f.warmup.checked, pause_on_low_reach: f.pause_on_low_reach.checked, reach_min: +f.reach_min.value || 50}, api_mode: f.api_mode.value, api_privacy: "PUBLIC_TO_EVERYONE"};
+    const body = {platform: f.platform.value, method: f.platform.value === "tiktok" ? f.method.value : "web", name: f.name.value, proxy: f.clear_proxy?.checked ? "" : f.proxy.value.trim() || null, paused: f.paused.checked,
+      options: {own_brand: f.own_brand.checked, per_day: +f.per_day.value || 0, warmup: f.warmup.checked, pause_on_low_reach: f.pause_on_low_reach.checked, reach_min: +f.reach_min.value || 50}, api_mode: f.api_mode.value};
     try { const r = await api(id ? `/api/app/accounts/${id}` : "/api/app/accounts", {method: id ? "PUT" : "POST", body}); toast(t("saved")); closeSheet(); S.accounts._ok = false; await viewAccounts(); if (!id) { S.accounts = await api("/api/app/accounts"); accountSheet(r.id); } }
     catch (err) { fail(err); } finally { busy(btn, false); }
   });
@@ -1338,6 +1484,7 @@ function farmSheet() {
     try {
       const r = await api("/api/app/accounts/distribute_proxies", {body: {
         account_ids: ids, text: $("#fm_pxtext", sh).value, mode: $("#fm_pxmode", sh).value}});
+      $("#fm_pxtext", sh).value = "";
       $("#fm_pxout", sh).textContent = t("farm_proxies_done", {n: r.updated});
       S.accounts = await api("/api/app/accounts");
     } catch (err) { fail(err); } finally { busy(e.currentTarget, false); }
@@ -1691,6 +1838,7 @@ async function settingsSheet() {
       ${sw("notify_published", v.notify_published === "1", t("notify_published"))}
       ${inp("report_hour", t("report_hour"), v.report_hour, 'type="number" min="-1" max="23" inputmode="numeric"').replace("</label>", `<div class="hint">${t("report_hour_hint")}</div></label>`)}</div>
     <div class="section"><div class="head"><h2>${t("tiktok_api")}</h2></div><div class="list">${inp("tiktok_client_key", t("client_key"), v.tiktok_client_key, 'autocapitalize="off" spellcheck="false"')}
+      ${sw("tiktok_pull",v.tiktok_pull === "1",t("pull_video"),t("pull_hint"))}
       ${inp("tiktok_client_secret", t("client_secret"), "", `type="password" placeholder="${st.tiktok_secret_set ? "••••••••" : ""}" autocomplete="off"`)}
       <div class="field"><span class="lbl">${t("redirect")}</span><div class="mono small" style="word-break:break-all">${esc(st.redirect_uri)}</div></div></div></div>
     ${ro ? "" : `<div class="section"><button class="btn primary block" type="submit">${t("save")}</button></div>`}
@@ -1705,7 +1853,7 @@ async function settingsSheet() {
     ${ro ? "" : `<div class="section"><button type="button" class="btn block" data-act="report-now">${t("report_now")}</button></div>`}</form>`);
   $("#stform", sh).addEventListener("submit", async (e) => { e.preventDefault(); const f = e.target; const b = f.querySelector("[type=submit]"); busy(b, true);
     try { await api("/api/app/settings", {method: "PUT", body: {values: {timezone: f.timezone.value, lang: f.lang.value, keep_days: f.keep_days.value, max_attempts: f.max_attempts.value,
-      notify_published: f.notify_published.checked ? "1" : "0", report_hour: f.report_hour.value, tiktok_client_key: f.tiktok_client_key.value, tiktok_client_secret: f.tiktok_client_secret.value}}});
+      notify_published: f.notify_published.checked ? "1" : "0", report_hour: f.report_hour.value, tiktok_pull: f.tiktok_pull.checked ? "1" : "0", tiktok_client_key: f.tiktok_client_key.value, tiktok_client_secret: f.tiktok_client_secret.value}}});
       toast(t("saved")); if (f.lang.value) { LANG = f.lang.value; } closeSheet(); go(S.tab); } catch (err) { fail(err); } finally { busy(b, false); } });
 }
 
@@ -1929,10 +2077,10 @@ document.addEventListener("click", async (e) => {
       case "del-preset": if (!confirm(t("sure"))) return; await api(`/api/app/presets/${id}`, {method: "DELETE"}); toast(t("deleted")); closeSheet(); closeSheet(); return presetsSheet();
       case "login": return remoteLogin(id, a);
       case "cookies": return cookiesSheet(id);
-      case "check": { busy(a, true); const r = await api(`/api/app/accounts/${id}/check`, {body: {}}); busy(a, false); toast(t("st_" + r.status), r.status !== "ok"); closeSheet(); S.accounts = await api("/api/app/accounts"); viewAccounts(); return accountSheet(id); }
+      case "check": { busy(a, true); const r = await api(`/api/app/accounts/${id}/check`, {body: {}}); busy(a, false); toast(r.hold_locked ? t("hold_" + r.hold_reason) : t("st_" + r.status), r.hold_locked || r.status !== "ok"); closeSheet(); S.accounts = await api("/api/app/accounts"); viewAccounts(); return accountSheet(id); }
       case "tiktok-auth": { const r = await api(`/api/app/accounts/${id}/tiktok-auth`); if (tg && tg.openLink) tg.openLink(r.url); else window.open(r.url, "_blank"); return; }
       case "profiles": return profilesSheet();
-      case "resume-acc": { await api(`/api/app/accounts/${id}/resume`, {body: {}}); toast(t("saved")); closeSheet(); S.accounts = await api("/api/app/accounts"); viewAccounts(); return accountSheet(id); }
+      case "resume-acc": { if (S.accounts.find(x => x.id === id)?.hold_reason === "review" && !confirm(t("resume_confirm"))) return; await api(`/api/app/accounts/${id}/resume`, {body: {}}); toast(t("saved")); closeSheet(); S.accounts = await api("/api/app/accounts"); viewAccounts(); return accountSheet(id); }
       case "stats": return statsSheet();
       case "stats-refresh": { busy(a, true); const r = await api("/api/app/stats/refresh", {body: {}}); busy(a, false); toast(String(r.updated)); closeSheet(); return statsSheet(); }
       case "approve-all": { busy(a, true); const r = await api(`/api/app/approve-all?channel=${queueFilter.channel}`, {body: {}}); toast(t("approved_toast") + " · " + r.approved); S.home = null; return viewQueue(); }

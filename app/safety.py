@@ -1,31 +1,15 @@
-"""
-Keeping accounts healthy: posting like a careful person, not like a script.
+"""Local publishing limits, platform holds and measured reach alerts.
 
-What services that automate posting advise, built in:
-
-  warm-up      a new account starts with 1 post a day and grows slowly
-               (1 a day for the first week, 2 for the second, then the
-               channel's own limit); posting a lot from a fresh account is
-               the surest way to be taken for a bot
-  cool-down    several failed posts in a row, or the site saying "try again
-               later", pause the account for a day instead of hammering it
-  reach watch  when the last posts of an account stay almost unseen (a usual
-               sign of a "shadow ban"), the owner is told — and, if chosen,
-               the account pauses
-  one address  accounts that go out through the same address (the same proxy
-               or none) never post within the same few minutes
-  hashtags     more than five hashtags looks like spam to TikTok
-
-What this module deliberately does not do: hide that a browser is automated,
-alter videos to slip past duplicate detection, or solve captchas — those are
-ways around a platform's protections, not ways to use it well.
+These are operator safeguards. Only the platforms can confirm restrictions.
 """
 
 from __future__ import annotations
 
 import re
+from statistics import median
+from urllib.parse import urlsplit
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from . import core, tg
@@ -34,12 +18,9 @@ from .models import Account, Post, now
 WARMUP_STEPS = [(7, 1), (14, 2)]        # (days since start, posts a day) until then
 FAILS_TO_COOL = 3
 COOL_SECONDS = 24 * 3600
-# A graduated cool-down: hammering an account after one hiccup is the fastest
-# way to earn a real ban. We rest longer each time instead of going straight
-# to a day.
+# Transient failures use shorter delays than explicit platform limits.
 COOL_BACKOFF = (15 * 60, 60 * 60, 6 * 3600, 24 * 3600)
-# Error wording that tells us the proxy itself is the problem: time for the
-# next one in the pool, not a cool-down on the account.
+# Network diagnostics only. A moderation warning never changes proxy settings.
 PROXY_WORDS = re.compile(r"(proxy|ECONNRESET|ETIMEDOUT|ENETUNREACH|ERR_PROXY|"
                          r"ERR_TUNNEL_CONNECTION_FAILED|ERR_SOCKS|407|502|504)", re.I)
 SAME_ADDRESS_GAP = 20 * 60              # seconds between posts of accounts on one address
@@ -47,9 +28,43 @@ REACH_POSTS = 4                         # the last N posts older than a day
 REACH_MIN_VIEWS = 50
 REVIEW_WORDS = re.compile(r"captcha|verify (?:that )?you are human|suspicious|unusual activity|"
                           r"account (?:is |was |has been )?(?:suspended|banned|locked)|"
-                          r"spam_risk_user_banned_from_posting", re.I)
+                          r"spam_risk_user_banned_from_posting|spam_risk(?:_text)?\b|"
+                          r"do not support uploads|posting (?:has been )?(?:restricted|suspended)|"
+                          r"community guidelines strike|copyright strike|verify (?:it.s you|your identity)|"
+                          r"аккаунт заблокирован|публикация временно запрещена|подтвердите личность", re.I)
 COOL_WORDS = re.compile(r"(try again later|too many|too frequent|suspicious|unusual activity|"
-                        r"temporarily|rate.?limit|spam_risk|reached_active_user_cap)", re.I)
+                        r"temporarily|rate.?limit|spam_risk|reached_active_user_cap|HTTP 429|"
+                        r"daily upload limit|суточный лимит|дневной лимит|повторите попытку позже)", re.I)
+LOCKED_HOLDS = ("quota", "rate", "review")
+
+
+def hold_kind(error: str) -> str:
+    if REVIEW_WORDS.search(error):
+        return "review"
+    if re.search(r"too_many_(posts|pending_share)|active_user_cap|daily upload limit|"
+                 r"(суточный|дневной) лимит", error, re.I):
+        return "quota"
+    return "rate" if COOL_WORDS.search(error) else ""
+
+
+def locked(acc: Account) -> bool:
+    return acc.hold_reason in LOCKED_HOLDS and cooling(acc)
+
+
+def resume(db: Session, acc: Account) -> bool:
+    """A stale form or a bot command must not shorten a platform hold."""
+    ts = now()
+    opts = dict(acc.options or {})
+    if opts.get("low_reach"):
+        opts["reach_ack"] = reach_report(db, acc)["latest_id"]
+        opts["low_reach"] = False
+    changed = db.execute(update(Account).where(
+        Account.id == acc.id, Account.hold_since == acc.hold_since,
+        (Account.hold_reason.not_in(LOCKED_HOLDS) | (Account.cooldown_until <= ts))
+    ).values(options=opts, paused=False, fails=0, cooldown_until=0, hold_reason="", hold_since=0))
+    db.commit()
+    db.refresh(acc)
+    return changed.rowcount == 1
 
 
 # ------------------------------------------------------------------ warm-up
@@ -88,38 +103,34 @@ def on_success(db: Session, acc: Account) -> None:
     db.commit()
 
 
-def on_failure(db: Session, acc: Account, error: str, shot: str = "") -> bool:
-    """Count a failed post; rest the account longer and longer as failures
-    pile up. Returns True when the account was put to sleep (so the caller
-    knows the post itself should not count as a used attempt).
-
-    The schedule — 15 min, 1 h, 6 h, 24 h — gives a flaky prod one more
-    chance before a day-long pause, and a real block-the-bot answer from
-    the platform (COOL_WORDS) still goes straight to the long sleep."""
+def on_failure(db: Session, acc: Account, error: str, shot: str = "", *, retry_after: int = 0) -> bool:
+    """Apply the same restriction to uploads, draft checks and account checks."""
+    reason = hold_kind(error or "")
+    db.refresh(acc)
     acc.fails = int(acc.fails or 0) + 1
-    review = bool(REVIEW_WORDS.search(error or ""))
-    hard = review or bool(COOL_WORDS.search(error or ""))
     opts = dict(acc.options or {})
     rests = int(opts.get("rests") or 0)
-    if not hard and acc.fails < FAILS_TO_COOL:
+    if not reason and acc.fails < FAILS_TO_COOL:
         db.commit()
         return False
-    # Pick a rest length by how many rests this account already had.
-    delay = COOL_SECONDS if hard else COOL_BACKOFF[min(rests, len(COOL_BACKOFF) - 1)]
-    acc.cooldown_until = now() + delay
-    if review:
+    delay = COOL_SECONDS if reason else COOL_BACKOFF[min(rests, len(COOL_BACKOFF) - 1)]
+    ts = now()
+    acc.cooldown_until = max(acc.cooldown_until or 0, ts + max(delay, retry_after))
+    if reason == "review":
         acc.paused = True
+    if acc.hold_reason != "review" and (reason or acc.hold_reason not in LOCKED_HOLDS):
+        acc.hold_reason = reason or "failures"
+    acc.hold_since = ts
     acc.fails = 0
     opts["rests"] = rests + 1
     acc.options = opts
     db.commit()
     from .pipeline import _account_label, _e
     lang = core.lang(db)
-    nice = "a day" if delay >= 23 * 3600 else (f"{delay // 60} min" if delay < 3600
-                                                else f"{delay // 3600} h")
-    core.event(db, f"{_account_label(acc)}: paused for {nice} — {error[:200]}", "warn")
-    tg.to_errors(db, core.t(lang, "account_review" if review else "cooldown", account=_e(_account_label(acc)),
-                            until=core.fmt_time(acc.cooldown_until, db), error=_e(error[:300])),
+    until = core.fmt_time(acc.cooldown_until, db)
+    core.event(db, f"{_account_label(acc)}: {acc.hold_reason}, paused until {until}", "warn")
+    tg.to_errors(db, core.t(lang, "account_review" if acc.hold_reason == "review" else "cooldown",
+                            account=_e(_account_label(acc)), until=until, error=_e(error[:300])),
                  shot or None, profile_id=acc.profile_id)
     return True
 
@@ -180,7 +191,14 @@ def on_success_reset_rests(db: Session, acc: Account) -> None:
 # ------------------------------------------------------------------ one address
 def address_of(acc: Account) -> str:
     """Accounts with the same proxy (or none: the server's own address)."""
-    return (acc.proxy or "").strip().lower() or "server"
+    proxy = active_proxy(acc)
+    if not proxy:
+        return "server"
+    try:
+        # Credentials, protocol and port do not identify a different host.
+        return (urlsplit(proxy if "://" in proxy else "//" + proxy).hostname or "invalid").rstrip(".")
+    except ValueError:
+        return "invalid"
 
 
 def neighbours(db: Session, acc: Account) -> list[int]:
@@ -204,35 +222,75 @@ def shared_addresses(accounts: list[Account]) -> list[str]:
 
 
 # ------------------------------------------------------------------ reach watch
-def check_reach(db: Session) -> list[int]:
-    """Accounts whose last posts stay almost unseen. Marks them, tells the
-    owner once, pauses them when the account asks for it."""
+DAY = 86400
+BASELINE_POSTS = 8
+
+
+def reach_report(db: Session, acc: Account) -> dict:
+    """The latest four eligible posts must all have numbers. Never skip a missing one."""
+    ts = now()
+    rows = db.execute(select(Post.id, Post.views, Post.stats_at, Post.stats_attempt_at,
+                             Post.published_at, Post.day_views).where(
+        Post.account_id == acc.id, Post.status == "published", Post.track_reach.is_(True),
+        Post.published_at.between(ts - 21 * DAY, ts - DAY)
+    ).order_by(Post.published_at.desc(), Post.id.desc()).limit(REACH_POSTS + BASELINE_POSTS)).all()
+    limit = int((acc.options or {}).get("reach_min") or REACH_MIN_VIEWS)
+    recent = rows[:REACH_POSTS]
+    # Before 0.4 a failed fetch could leave stats_at set alongside a default zero.
+    def measured(p) -> bool:
+        return (p.stats_at >= max(p.published_at + DAY, ts - 36 * 3600)
+                and p.stats_at >= p.stats_attempt_at and (p.stats_attempt_at > 0 or p.views > 0))
+
+    values = [p.views if measured(p) else None for p in recent]
+    valid = [v for v in values if v is not None]
+    complete = len(valid) == REACH_POSTS
+    current = baseline = change = None
+    if len(recent) == REACH_POSTS and all(p.day_views >= 0 for p in recent):
+        current = median(p.day_views for p in recent)
+        previous = [p.day_views for p in rows[REACH_POSTS:] if p.day_views >= 0]
+        if len(previous) >= REACH_POSTS:
+            baseline = median(previous)
+            if baseline:
+                change = round(100 * (current / baseline - 1))
+    return {"views": values[::-1], "measured": len(valid), "target": REACH_POSTS,
+            "latest_id": recent[0].id if recent else 0, "threshold": limit,
+            "low": complete and max(valid) < limit, "current": current,
+            "baseline": baseline, "change": change, "decline": change is not None and change <= -70}
+
+
+def check_reach(db: Session, profile_ids: list[int] | None = None) -> list[int]:
+    from .pipeline import _account_label, _e
     flagged = []
-    for acc in db.scalars(select(Account)).all():
-        posts = db.scalars(select(Post).where(
-            Post.account_id == acc.id, Post.status == "published", Post.stats_at > 0,
-            Post.published_at < now() - 86400).order_by(Post.published_at.desc()).limit(REACH_POSTS)).all()
+    query = select(Account)
+    if profile_ids is not None:
+        query = query.where(Account.profile_id.in_(profile_ids))
+    for acc in db.scalars(query).all():
+        report = reach_report(db, acc)
         opts = dict(acc.options or {})
-        low = len(posts) >= REACH_POSTS and all(p.views < int(opts.get("reach_min") or REACH_MIN_VIEWS)
-                                                 for p in posts)
-        was = bool(opts.get("low_reach"))
-        if low and not was:
-            flagged.append(acc.id)
-            opts["low_reach"] = True
-            acc.options = opts
-            if opts.get("pause_on_low_reach"):
-                acc.paused = True
-            db.commit()
-            from .pipeline import _account_label, _e
-            core.event(db, f"{_account_label(acc)}: the last posts are almost unseen", "warn")
-            tg.to_errors(db, core.t(core.lang(db), "low_reach", account=_e(_account_label(acc)),
-                                    n=REACH_POSTS) + ("\n" + core.t(core.lang(db), "paused_on")
-                                                      if acc.paused else ""),
-                         profile_id=acc.profile_id)
-        elif not low and was:
-            opts["low_reach"] = False
-            acc.options = opts
-            db.commit()
+        low = report["low"] and opts.get("reach_ack") != report["latest_id"]
+        decline = report["decline"]
+        new_low = low and not opts.get("low_reach")
+        new_decline = decline and not opts.get("reach_decline")
+        if low == bool(opts.get("low_reach")) and decline == bool(opts.get("reach_decline")):
+            continue
+        opts.update(low_reach=low, reach_decline=decline)
+        acc.options = opts
+        if new_low and opts.get("pause_on_low_reach") and not acc.paused:
+            acc.paused = True
+            if not cooling(acc):
+                acc.hold_reason, acc.hold_since = "reach", now()
+        db.commit()
+        if not (new_low or new_decline):
+            continue
+        flagged.append(acc.id)
+        lang = core.lang(db)
+        label = _account_label(acc)
+        message = core.t(lang, "low_reach" if new_low else "reach_drop", account=_e(label),
+                         n=REACH_POSTS, threshold=report["threshold"], change=report["change"])
+        if acc.paused:
+            message += "\n" + core.t(lang, "paused_on")
+        core.event(db, f"{label}: reach alert", "warn")
+        tg.to_errors(db, message, profile_id=acc.profile_id)
     return flagged
 
 

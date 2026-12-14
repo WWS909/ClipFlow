@@ -17,47 +17,73 @@ import time
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from . import core, sources, tg
-from .models import Account, Asset, Channel, Clip, Item, Post, Profile, now
+from .models import Account, Asset, Channel, Item, Post, Profile, now
 
 FRESH, OLD, KEEP = 2 * 3600, 12 * 3600, 21 * 86400
 
 
-def due(db: Session, limit: int = 25) -> list[Post]:
+def due(db: Session, limit: int = 25, *, profile_ids: list[int] | None = None,
+        force: bool = False) -> list[Post]:
     t = now()
-    rows = db.scalars(select(Post).where(Post.status == "published", Post.remote_url != "",
-                                         Post.published_at > t - KEEP)
-                      .order_by(Post.stats_at).limit(200)).all()
-    out = []
-    for p in rows:
-        every = FRESH if t - p.published_at < 2 * 86400 else OLD
-        if t - p.stats_at >= every:
-            out.append(p)
-        if len(out) >= limit:
-            break
-    return out
+    attempted = case((Post.stats_attempt_at > 0, Post.stats_attempt_at), else_=Post.stats_at)
+    q = select(Post).where(Post.status == "published", Post.remote_url != "",
+                           Post.published_at > t - KEEP)
+    if profile_ids is not None:
+        q = q.join(Channel).where(Channel.profile_id.in_(profile_ids))
+    if force:
+        q = q.where(attempted <= t - 300)
+    else:
+        q = q.where(or_(attempted <= t - OLD,
+                        (Post.published_at > t - 2 * 86400) & (attempted <= t - FRESH)))
+    return list(db.scalars(q.order_by(attempted, Post.id).limit(limit)))
 
 
-def refresh(db: Session, limit: int = 25, pause: float = 2.0) -> int:
+def _count(value) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 18:
+        return int(value)
+    return None
+
+
+def refresh(db: Session, limit: int = 25, pause: float = 2.0, *,
+            profile_ids: list[int] | None = None, force: bool = False) -> int:
     done = 0
-    for p in due(db, limit):
-        p.stats_at = now()
+    for p in due(db, limit, profile_ids=profile_ids, force=force):
+        ts = now()
+        claim = db.execute(update(Post).where(
+            Post.id == p.id, Post.status == "published", Post.stats_attempt_at == p.stats_attempt_at
+        ).values(stats_attempt_at=ts))
+        db.commit()
+        if not claim.rowcount:
+            continue
         try:
             info = sources.video_info(p.remote_url)
-            p.views = int(info.get("view_count") or p.views or 0)
-            p.likes = int(info.get("like_count") or p.likes or 0)
-            p.comments = int(info.get("comment_count") or p.comments or 0)
-            done += 1
+            if info.get("availability") in ("private", "unlisted", "subscriber_only", "premium_only"):
+                p.track_reach = False
+            views = _count(info.get("view_count"))
+            if views is not None:
+                p.views, p.stats_at = views, ts
+                if p.day_views < 0 and 86400 <= ts - p.published_at < 36 * 3600:
+                    p.day_views = views
+                for field in ("like", "comment"):
+                    value = _count(info.get(field + "_count"))
+                    if value is not None:
+                        setattr(p, field + "s", value)
+                done += 1
         except sources.SourceError:
-            pass                      # a private or removed post: try again later
+            pass  # Preserve the last successful observation.
         db.commit()
         if pause:
             time.sleep(pause)
     from . import safety
-    safety.check_reach(db)
+    safety.check_reach(db, profile_ids)
     return done
 
 

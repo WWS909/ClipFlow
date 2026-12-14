@@ -16,6 +16,7 @@ import re
 import time
 
 from .. import browser as br
+from ..safety import REVIEW_WORDS
 from . import Job, Result, SessionExpired, UploadError
 
 UPLOAD_URL = "https://www.youtube.com/upload"
@@ -62,11 +63,29 @@ def _fill(page, selector: str, text: str) -> None:
         pass
 
 
+_QUOTA = re.compile(r"daily upload limit reached|(?:суточный|дневной) лимит загрузок", re.I)
+
+
+def _check_notice(page) -> None:
+    # Inspect Studio warnings only. Captions and titles are creator input.
+    notices = page.locator('[role="alert"]:visible, ytcp-error-screen:visible, '
+                           'ytcp-uploads-dialog .error-message:visible, .progress-label:visible, '
+                           'ytcp-video-upload-progress:visible, ytcp-toast:visible')
+    for text in notices.all_inner_texts():
+        match = _QUOTA.search(text) or REVIEW_WORDS.search(text)
+        if match:
+            raise UploadError("YouTube Studio: " + match.group(0))
+        if re.search(r"upload (?:abandoned|failed)|processing failed|video blocked|"
+                     r"загрузка прервана|видео заблокировано", text, re.I):
+            raise UploadError("YouTube Studio rejected the upload. Check the video.", retry=False)
+
+
 def _wait_upload(page, minutes: int = 30) -> None:
     end = time.time() + minutes * 60
     done = re.compile(r"(Checks complete|Upload complete|Processing|Finished|No issues found|"
                       r"Video uploaded|SD|HD)", re.I)
     while time.time() < end:
+        _check_notice(page)
         for sel in ("ytcp-video-upload-progress", ".progress-label", "span.progress-label"):
             try:
                 loc = page.locator(sel).first
@@ -103,6 +122,7 @@ def publish(account, job: Job) -> Result:
             page.wait_for_timeout(3000)
             if "accounts.google.com" in page.url or "signin" in page.url.lower():
                 raise SessionExpired("YouTube asks to sign in again", _shot(page, job))
+            _check_notice(page)
             page.locator('input[type="file"]').first.wait_for(state="attached", timeout=60000)
             page.locator('input[type="file"]').first.set_input_files(str(job.path))
             page.locator("#title-textarea").wait_for(state="visible", timeout=120000)
@@ -110,7 +130,8 @@ def publish(account, job: Job) -> Result:
             if description.strip():
                 _fill(page, "#description-textarea #textbox", description[:4900])
             kids = "VIDEO_MADE_FOR_KIDS_MFK" if job.options.get("made_for_kids") else "VIDEO_MADE_FOR_KIDS_NOT_MFK"
-            _click(page, f"tp-yt-paper-radio-button[name='{kids}']", 15000)
+            if not _click(page, f"tp-yt-paper-radio-button[name='{kids}']", 15000):
+                raise UploadError("Could not confirm the YouTube audience setting", retry=False)
             for _ in range(6):
                 vis = page.locator("tp-yt-paper-radio-button[name='PUBLIC']")
                 if vis.count() and vis.first.is_visible():
@@ -128,11 +149,15 @@ def publish(account, job: Job) -> Result:
             except Exception:  # noqa: BLE001
                 pass
             page.wait_for_timeout(1000)
+            _check_notice(page)
             submitted = True
             if not _click(page, "#done-button", 20000):
                 raise UploadError("the Publish button did not become available")
             page.wait_for_timeout(5000)
-            _click(page, "ytcp-button#close-button, ytcp-button:has-text('Close')", 8000)
+            _check_notice(page)
+            if not _click(page, "ytcp-button#close-button, ytcp-button:has-text('Close')", 8000):
+                _check_notice(page)
+                raise UploadError("YouTube Studio did not confirm the submission")
             br.refresh_cookies(account, ctx)
             vid = (re.search(r"(?:youtu\.be/|/shorts/|v=)([\w-]{11})", url) or [None, ""])[1]
             return Result(url=f"https://www.youtube.com/shorts/{vid}" if vid else url, remote_id=vid)
@@ -144,6 +169,13 @@ def publish(account, job: Job) -> Result:
                 raise UploadError(f"{e}. Check YouTube Studio before retrying.", e.shot, uncertain=True) from e
             raise
         except Exception as e:  # noqa: BLE001
+            try:
+                _check_notice(page)
+            except UploadError as notice:
+                raise UploadError(str(notice), _shot(page, job), retry=notice.retry,
+                                  uncertain=submitted) from e
+            except Exception:
+                pass  # The tab may already have closed.
             message = "YouTube submission was interrupted. Check Studio before retrying." if submitted \
                 else str(e).splitlines()[0][:300]
             raise UploadError(message, _shot(page, job), uncertain=submitted) from e
@@ -166,6 +198,7 @@ def check(account) -> tuple[bool, str]:
             page.wait_for_timeout(4000)
             if "accounts.google.com" in page.url or "/signin" in page.url.lower():
                 return False, "sign-in expired"
+            _check_notice(page)
             m = re.search(r"/channel/(UC[\w-]{22})", page.url)
             return True, m.group(1) if m else ""
         except Exception as e:  # noqa: BLE001
