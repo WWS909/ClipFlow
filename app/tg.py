@@ -438,7 +438,8 @@ def to_owners(text: str, markup: dict | None = None) -> None:
         send(o, text, markup=markup)
 
 
-def queue_button(text: str, channel_id: int = 0, profile_id: int = 0, *, group: bool = False) -> dict | None:
+def queue_button(text: str, channel_id: int = 0, profile_id: int = 0, *, group: bool = False,
+                 calendar: str = "") -> dict | None:
     if not env.https:
         return None
     if group:
@@ -447,7 +448,11 @@ def queue_button(text: str, channel_id: int = 0, profile_id: int = 0, *, group: 
     query = "tab=queue"
     if channel_id and profile_id:
         query += f"&profile={profile_id}&channel={channel_id}"
-    return open_button(text, query=query)
+    markup = open_button(text, query=query)
+    if calendar:
+        url = app_url(query.replace("tab=queue", "tab=calendar"))
+        markup["inline_keyboard"].append([{"text": calendar, "web_app": {"url": url}}])
+    return markup
 
 
 def post_button(post_id: int, text: str, *, group: bool = False) -> dict | None:

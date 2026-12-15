@@ -1,5 +1,11 @@
 # Changes
 
+## 0.4.1 — 2026-12-15
+
+- Added a weekly calendar to On air, Queue and the bot’s private `/status` reply. Profile, channel, account and text filters apply to the entire week.
+- The calendar shows failures, delays of at least five minutes, pauses and posts awaiting confirmation. Tap an entry to open its details.
+- Rescheduling shows both schedule and device times. If another editor has moved the post, ClipFlow asks you to reopen it.
+
 ## 0.4.0 — 2026-12-14
 - Account details now show rolling 24-hour uploads, hold reasons and reach trends. Missing data no longer counts as zero.
 - Account limits include drafts and test sends. Source SHA-256 checks help prevent duplicate uploads.

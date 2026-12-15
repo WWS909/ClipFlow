@@ -42,6 +42,19 @@ gets its own topic in a group with Publish / Caption / Skip buttons.
   or your domain, or an existing Caddy/nginx.
 - **Updates from GitHub** with a button, a backup and a rollback; yt-dlp updates weekly.
 
+## Publishing calendar
+
+<p>
+<img src="docs/screenshots/calendar.png" width="240" alt="Weekly calendar with example posts">
+<img src="docs/screenshots/reschedule.png" width="240" alt="A rescheduling preview in two time zones">
+</p>
+
+- Open **Publishing calendar** from **On air**, **Queue** or the bot’s private `/status` reply. The link from a channel topic keeps its profile and channel selected.
+- Tap a day, use the arrows to change weeks or tap the week range to pick a date. **Today** uses the ClipFlow time zone. Channel, account, title and caption filters apply to the entire week, including days with multiple pages.
+- Each entry represents one clip on one account. The week total includes scheduled, in-progress and failed uploads with a scheduled time, published posts and drafts. Published posts and drafts use their actual publication or delivery date. Posts without a time stay in the queue.
+- Red marks a failure or a delay of at least five minutes. **Oldest delay** jumps to the earliest delayed day matching the current filters. Tap an entry for details.
+- Open a post and choose **Reschedule**. When device and schedule time zones differ, choose which clock to use. Tap **Find a time**, review both dates and confirm. ClipFlow rechecks the slot and opens the new date. Choose a time outside a skipped or repeated hour during clock changes.
+
 ## Publishing safeguards
 
 <p>
