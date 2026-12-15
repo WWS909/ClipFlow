@@ -156,9 +156,12 @@ def test_forum_menu_scopes_topics_and_pauses_only_its_channel(client, db, sent, 
     allowed = private(f"/start queue_{channel.id}")
     url = allowed["reply_markup"]["inline_keyboard"][0][0]["web_app"]["url"]
     assert url.endswith(f"/app?tab=queue&profile={first.id}&channel={channel.id}")
+    calendar = allowed["reply_markup"]["inline_keyboard"][1][0]["web_app"]["url"]
+    assert calendar.endswith(f"/app?tab=calendar&profile={first.id}&channel={channel.id}")
     denied = private(f"/start queue_{hidden.id}")
     assert denied["text"] == core.t(core.lang(db), "no_rights")
     summary = private("/status")
+    assert summary["reply_markup"]["inline_keyboard"][1][0]["web_app"]["url"].endswith("?tab=calendar")
     assert any(line.startswith(("Обработка: 1", "Processing: 1")) for line in summary["text"].splitlines())
     click(222, "pause")
     db.refresh(channel)

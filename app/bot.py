@@ -136,7 +136,8 @@ def on_message(msg: dict) -> None:
                         channel = db.get(Channel, target)
                         label = core.t(lang, "forum_open_queue")
                         tg.send(chat["id"], E(channel.name[:120]),
-                                markup=tg.queue_button(label, target, channel.profile_id))
+                                markup=tg.queue_button(label, target, channel.profile_id,
+                                                       calendar=core.t(lang, "calendar")))
                         return
                 tg.send(chat["id"], core.t(lang, "no_rights"))
                 return
@@ -182,7 +183,7 @@ def on_message(msg: dict) -> None:
         with SessionLocal() as db:
             ids = profiles.allowed_ids(db, uid, role)
         tg.send(chat["id"], status_text(lang, ids),
-                markup=tg.queue_button(core.t(lang, "forum_open_queue")))
+                markup=tg.queue_button(core.t(lang, "forum_open_queue"), calendar=core.t(lang, "calendar")))
         return
     if cmd in ("pause", "resume") and auth.allowed(role, "editor"):
         with SessionLocal() as db:

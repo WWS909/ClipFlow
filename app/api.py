@@ -19,7 +19,9 @@ import secrets
 import shutil
 import threading
 import time
+from datetime import date
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
@@ -28,7 +30,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import (auth, browser, channel_checks, core, direct, farm, jobs, montage, pipeline,
+from . import (auth, browser, channel_checks, core, direct, farm, jobs, montage, pipeline, planner,
                profiles, safety, scheduler, sources, tg, updates)
 from .config import settings as env
 from .db import get_db
@@ -159,17 +161,9 @@ def post_view(db: Session, p: Post) -> dict:
     wait = ""
     if p.status == "scheduled":
         ch = db.get(Channel, p.channel_id)
-        if ch and not ch.enabled:
-            wait = "channel_paused"
-        elif acc and acc.paused:
-            wait = "account_paused"
-        elif acc and safety.cooling(acc):
-            wait = "cooldown"
-        elif acc and acc.status in pipeline.UNAVAILABLE_ACCOUNTS:
-            wait = "checking" if acc.status == "checking" else "account_check"
-        elif clip and clip.part > 1 and db.scalar(
-                select(Post.id).where(Post.id == p.id, pipeline.waiting_for_part())):
-            wait = "previous_part"
+        earlier = bool(clip and clip.part > 1 and db.scalar(
+            select(Post.id).where(Post.id == p.id, pipeline.waiting_for_part())))
+        wait = planner.wait_reason(ch is None or ch.enabled, acc, earlier)
     return {"id": p.id, "clip_id": p.clip_id, "channel_id": p.channel_id, "account_id": p.account_id,
             "account": pipeline._account_label(acc), "platform": acc.platform if acc else "",
             "direct_review": direct.enabled(acc) and (p.status != "scheduled" or not direct.approved(p)),
@@ -620,6 +614,27 @@ def posts(status: str = "", channel: int = 0, limit: int = Query(60, ge=1, le=20
     return [post_view(db, p) for p in db.scalars(q.offset(offset).limit(limit)).all()]
 
 
+@router.get("/api/app/queue/calendar")
+def calendar(day: date | None = None, channel: int = Query(0, ge=0), account: int = Query(0, ge=0),
+             search: str = Query("", max_length=120), limit: int = Query(25, ge=1, le=100),
+             offset: int = Query(0, ge=0), user: dict = Depends(viewer), db: Session = Depends(get_db)):
+    if day and not 1970 <= day.year <= 2100:
+        raise HTTPException(400, "Date out of range")
+    filters = [Item.channel_id == Channel.id]
+    ids = auth.profile_filter(user)
+    if ids is not None:
+        filters.append(Channel.profile_id.in_(ids))
+    if user.get("_allowed") is not None:
+        filters.append(Account.profile_id.in_(user["_allowed"]))
+    if channel:
+        filters.append(Post.channel_id == channel)
+    if account:
+        filters.append(Post.account_id == account)
+    if term := search.strip():
+        filters.append(queue_matches(db, Item.title, term) | queue_matches(db, Post.caption, term))
+    return planner.week(db, day, filters, offset, limit)
+
+
 @router.get("/api/app/queue/filters")
 def queue_filters(user: dict = Depends(viewer), db: Session = Depends(get_db)):
     channels_q = scoped(select(Channel.id, Channel.name), Channel.profile_id, user)
@@ -645,7 +660,7 @@ def post_details(db: Session, post: Post, user: dict) -> dict:
     allowed = user.get("_allowed")
     can_check = (auth.allowed(user["_role"], "editor") and pipeline.can_check_tiktok(post, now())
                  and (allowed is None or post.account.profile_id in allowed))
-    return {**post_view(db, post), "channel_name": channel.name,
+    return {**post_view(db, post), "channel_name": channel.name, "tz": core.tz(db).key,
             "telegram_url": tg.topic_link(gid, channel.topic_id),
             "source_url": item.url if item and item.url.startswith(("https://", "http://")) else "",
             "can_check_tiktok": can_check}
@@ -684,12 +699,25 @@ def post_check_tiktok(pid: int, user: dict = Depends(editor), db: Session = Depe
 
 
 @router.get("/api/app/posts/{pid}/slot")
-def post_slot(pid: int, not_before: int = Query(gt=0), user: dict = Depends(editor),
-              db: Session = Depends(get_db)):
+def post_slot(pid: int, not_before: int | None = Query(None, gt=0),
+              local_time: str | None = Query(None, max_length=16), zone: str = "",
+              device_zone: str = Query("", max_length=100),
+              user: dict = Depends(editor), db: Session = Depends(get_db)):
     post = own_ch(user, db, db.get(Post, pid))
     if post.status not in ("scheduled", "failed") or pipeline.post_needs_review(post):
         raise HTTPException(409, "This video cannot be rescheduled now")
-    return {"at": reschedule_slot(db, post, not_before)}
+    if (not_before is None) == (local_time is None):
+        raise HTTPException(422, "Choose one start time")
+    if local_time is not None:
+        tz = core.tz(db)
+        if zone != tz.key:
+            raise HTTPException(409, "Schedule time zone changed. Reopen the post.")
+        try:
+            not_before = planner.local_timestamp(local_time, ZoneInfo(device_zone) if device_zone else tz)
+        except (ValueError, ZoneInfoNotFoundError):
+            raise HTTPException(400, "Invalid or repeated local time") from None
+    return {"at": reschedule_slot(db, post, not_before), "not_before": not_before,
+            "original_at": post.scheduled_at, "original_status": post.status}
 
 
 def reschedule_slot(db: Session, post: Post, not_before: int) -> int:
@@ -707,6 +735,9 @@ class PostAction(BaseModel):
     youtube_heading: str | None = Field(default=None, max_length=100)
     at: int = 0
     expected_at: int = Field(default=0, ge=0)
+    original_at: int | None = Field(default=None, ge=0)
+    original_status: str = ""
+    zone: str = ""
     checked_platform: bool = False
 
 
@@ -735,6 +766,10 @@ def post_action(pid: int, body: PostAction, user: dict = Depends(editor), db: Se
         if not pipeline.schedule_post(db, p, restart=True, checked=checked):
             raise HTTPException(409, "The video state changed. Reopen its card.")
     elif a == "reschedule" and p.status in ("scheduled", "failed"):
+        if ((body.original_at is not None and p.scheduled_at != body.original_at)
+                or (body.original_status and p.status != body.original_status)
+                or (body.zone and body.zone != core.tz(db).key)):
+            raise HTTPException(409, "Schedule changed. Reopen the post.")
         slot = reschedule_slot(db, p, body.at) if body.at else 0
         if body.expected_at and slot != body.expected_at:
             raise HTTPException(409, "The available time changed. Find a new slot before confirming.")

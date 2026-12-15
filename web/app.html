@@ -288,6 +288,53 @@ button.item:active { background: var(--panel-2); }
 .swatch[aria-pressed="true"] { border-color: var(--text); }
 .color-in { display: flex; align-items: center; gap: 10px; }
 .color-in input[type=color] { width: 32px; height: 32px; border: 0; padding: 0; background: none; border-radius: 8px; }
+/* ---------- weekly calendar */
+.cal-head { gap: 6px; }
+.cal-head .pchip { max-width: 35%; }
+.cal-head h1 { font-size: clamp(16px, 5vw, 21px); }
+.cal-top { display: flex; align-items: center; justify-content: space-between; margin: 6px 0 10px; }
+.cal-top .icon-btn { background: var(--panel); border: 1px solid var(--line); }
+.cal-title { font-weight: 700; font-size: 16px; position: relative; min-height: 44px; display: grid; align-content: center; text-align: center; }
+.cal-title input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.cal-title input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
+.cal-title:focus-within { outline: 2px solid var(--accent-text); }
+.cal-strip { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 4px; }
+.cal-date { padding: 8px 0; display: grid; justify-items: center; gap: 6px; background: var(--panel); color: var(--muted); border: 1px solid var(--line); border-radius: var(--r-md); font-size: 12px; cursor: pointer; }
+.cal-date b { color: var(--text); font: 600 17px var(--mono); }
+.cal-date[aria-current="date"] { border-color: var(--accent-text); }
+.cal-date[aria-pressed="true"] { background: var(--accent); border-color: transparent; color: var(--accent-ink); }
+.cal-date[aria-pressed="true"] b { color: inherit; }
+.cal-load { width: 5px; height: 20px; display: flex; align-items: end; background: var(--line); border-radius: 5px; }
+.cal-load i { width: 100%; background: var(--accent-text); border-radius: 5px; }
+.cal-date[aria-pressed="true"] .cal-load { background: rgba(0,0,0,.11); }
+.cal-date[aria-pressed="true"] i { background: currentColor; }
+.cal-date.issue i { background: var(--danger); }
+.cal-date.issue[aria-pressed="true"] i { background: #ac2115; }
+.cal-numbers { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); padding: 10px 0; margin: 10px 0; text-align: center; }
+.cal-numbers .tiny { font-size: clamp(10px, 3vw, 12px); }
+.cal-numbers > div + div { border-left: 1px solid var(--line); }
+.cal-numbers b { font: 600 19px var(--mono); display: block; }
+.cal-tools { gap: 6px; margin-top: 12px; }
+.cal-tools button { padding: 0 9px; }
+.cal-tools .muted { overflow-wrap: anywhere; }
+.cal-row { gap: 10px; padding: 13px 12px; }
+.cal-row .cal-hour { font: 600 14px var(--mono); align-self: flex-start; padding-top: 2px; }
+.cal-row .sub { overflow-wrap: anywhere; }
+.cal-row .sub.danger { color: var(--danger); }
+.cal-row .tiny { display: flex; align-items: baseline; gap: 7px; margin-top: 5px; }
+.cal-row .tiny .tag { flex: none; font-family: var(--body); }
+.cal-row .tag { max-width: 100%; }
+.cal-empty .btn { margin-top: 14px; }
+.cal-overdue { width: 100%; margin-top: 10px; text-align: left; align-items: center; }
+.cal-filters { margin-top: 10px; }
+.cal-pages { justify-content: space-between; margin-top: 14px; }
+.cal-pages .btn { flex: 1; }
+#post-slot .lbl { display:block; margin-bottom:6px; color:var(--muted); font-size:13px; }
+#post-slot input[type=datetime-local] { color-scheme: dark; padding:10px; background:var(--panel-2); border-radius:var(--r-sm); }
+[data-theme=light] #post-slot input[type=datetime-local] { color-scheme: light; }
+#post-slot button[type=submit] { margin-top:12px; width:100%; }
+#post-slot-result:not(:empty) { margin:12px 0 2px; overflow-wrap:anywhere; }
+.slot-zones { padding: 4px 0 12px; }
 </style>
 </head>
 <body>
@@ -304,6 +351,7 @@ button.item:active { background: var(--panel-2); }
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4L12 4z"/><path d="M12 10v4.5M12 17.2v.1"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="16" rx="3"/><path d="M8 3v4M16 3v4M4 10h16M8 14h1M12 14h1M16 14h1M8 17.5h1M12 17.5h1"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
     <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5.5v13M15 5.5v13"/></symbol>
@@ -444,6 +492,13 @@ ru: {
   channel_queued: "В очереди: {n}", channel_published: "Вышло: {n}", channel_no_target: "Выбери аккаунт",
   channel_in_chat: "Тема Telegram", channel_private: "Уведомления в личку",
   wait_channel_paused: "Канал на паузе", wait_account_paused: "Аккаунт на паузе",
+  calendar: "Календарь", cal_full: "Календарь публикаций", cal_previous: "Предыдущая неделя", cal_next: "Следующая неделя",
+  cal_pick: "Перейти к дате", cal_week: "Неделя", cal_empty: "На этот день записей нет", cal_jump: "К роликам",
+  cal_alert: "Есть задержки или ошибки", cal_red: "Красная отметка означает ошибку или задержку от 5 минут.",
+  cal_late: "Задержка", cal_oldest: "Первая задержка", cal_review: "Подтверди публикацию", cal_check: "Проверь отправку",
+  cal_filters: "Фильтры", cal_clear: "Сбросить", cal_back: "К списку", cal_time: "Не раньше",
+  cal_device: "Телефон", cal_schedule: "Расписание", cal_dst: "Такого времени нет или оно повторяется при переводе часов. Выбери другое время.",
+  cal_changed: "Расписание изменилось. Открой карточку заново.",
   wait_previous_part: "Ждёт предыдущую часть",
   queue_channel: "Канал", queue_all_channels: "Все каналы", queue_previous: "Назад", queue_next: "Дальше",
   queue_search: "Название или подпись", queue_find: "Найти",
@@ -637,6 +692,13 @@ en: {
   channel_queued: "In queue: {n}", channel_published: "Published: {n}", channel_no_target: "Choose an account",
   channel_in_chat: "Telegram topic", channel_private: "Notifications in private chat",
   wait_channel_paused: "Channel paused", wait_account_paused: "Account paused",
+  calendar: "Calendar", cal_full: "Publishing calendar", cal_previous: "Previous week", cal_next: "Next week",
+  cal_pick: "Jump to date", cal_week: "Week", cal_empty: "No entries on this day", cal_jump: "View posts",
+  cal_alert: "Delayed or failed uploads", cal_red: "Red marks a failed upload or a delay of at least 5 minutes.",
+  cal_late: "Delayed", cal_oldest: "Oldest delay", cal_review: "Confirm posting", cal_check: "Check the upload",
+  cal_filters: "Filters", cal_clear: "Clear", cal_back: "Back to list", cal_time: "Not before",
+  cal_device: "Device", cal_schedule: "Schedule", cal_dst: "This time is skipped or repeated when clocks change. Pick another time.",
+  cal_changed: "Schedule changed. Reopen the post.",
   wait_previous_part: "Waiting for an earlier part",
   queue_channel: "Channel", queue_all_channels: "All channels", queue_previous: "Previous", queue_next: "Next",
   queue_search: "Title or caption", queue_find: "Search",
@@ -764,7 +826,7 @@ const dur = (s) => { s = Math.round(s || 0); return s >= 60 ? `${Math.floor(s / 
 
 /* ---------------------------------------------------------------- state */
 const S = { me: null, tab: "air", channels: [], accounts: [], presets: [], assets: [], qtab: "approval", home: null, entered: false, profile: 0, profiles: [] };
-const queueFilter = {channel: 0, account: 0, page: 0, request: 0, search: ""};
+const queueFilter = {channel: 0, account: 0, page: 0, request: 0, search: "", date: "", returnTab: "scheduled"};
 const can = (role) => ({viewer: 1, editor: 2, admin: 3, owner: 4})[S.me?.role || "viewer"] >= ({viewer: 1, editor: 2, admin: 3, owner: 4})[role];
 const TABS = [["air", "air"], ["channels", "route"], ["queue", "queue"], ["accounts", "user"], ["more", "more"]];
 
@@ -845,7 +907,13 @@ function profileSelect(kind, obj) {
 /* ---------------------------------------------------------------- on air */
 async function viewAir() {
   if (!S.home) setView(`<div class="wrap"><div class="skeleton" style="height:140px"></div><div class="skeleton"></div><div class="skeleton"></div></div>`);
-  try { S.home = await api("/api/app/home"); TZ = S.home.tz || TZ; } catch (e) { return fail(e); }
+  const profile = S.profile;
+  try {
+    const data = await api("/api/app/home");
+    if (S.tab !== "air" || S.profile !== profile) return;
+    S.home = data;
+    TZ = data.tz || TZ;
+  } catch (e) { return fail(e); }
   const h = S.home; renderTabs();
   const nxt = h.upcoming[0];
   const warnings = h.warnings.filter(w => w.code !== "no_group");
@@ -874,6 +942,8 @@ async function viewAir() {
       <button data-q="published"><b>${h.published_today}</b><span>${t("published")}</span></button>
       <button data-q="failed"><b class="${h.counts.failed ? "danger" : ""}">${h.counts.failed}</b><span>${t("failed")}</span></button>
     </div>
+    <div class="list" style="margin-top:10px"><button class="item" data-q="calendar">${icon("calendar", "s accent")}
+      <span class="grow">${t("cal_full")}</span>${icon("chev","chev")}</button></div>
     <button class="item list" data-act="group" style="margin-top:10px">${icon("chat", "s")}
       <div class="grow"><div>${t("group")}</div><div class="sub">${t(h.group_connected ? "group_on" : "group_none")}</div></div>${icon("chev", "chev")}</button>
     ${farmHealth(h.health, h.accounts)}
@@ -1031,16 +1101,100 @@ async function channelSheet(id) {
 const winRow = (w) => { const [a, b] = String(w).split("-"); return `<div class="win"><input type="time" data-a value="${esc(a || "09:00")}"><span class="muted">—</span><input type="time" data-b value="${esc(b === "24:00" ? "23:59" : b || "23:00")}"><span class="grow"></span><button type="button" class="icon-btn" data-act="del-win" aria-label="${t("delete")}">${icon("x", "s")}</button></div>`; };
 
 /* ---------------------------------------------------------------- queue */
+/* ---------------------------------------------------------------- publishing calendar */
+// Work with calendar dates as UTC strings. The server assigns instants to local days.
+const calendarDate = iso => new Date(iso + "T00:00:00Z");
+function shiftDay(iso, count) {
+  const d = calendarDate(iso);
+  d.setUTCDate(d.getUTCDate() + count);
+  return d.toISOString().slice(0,10);
+}
+function calendarLabel(iso, options) {
+  return calendarDate(iso).toLocaleDateString(LANG === "ru" ? "ru-RU" : "en-GB", {...options, timeZone:"UTC"});
+}
+function calendarRow(p) {
+  const alerts = [];
+  if (p.late) alerts.push(t("cal_late"));
+  if (p.wait) alerts.push(t("wait_" + p.wait));
+  if (p.review) alerts.push(t("cal_review"));
+  if (p.needs_review) alerts.push(t("cal_check"));
+  return `<button class="item cal-row" data-post="${p.id}">
+    <span class="cal-hour ${p.late || p.status === "failed" ? "danger" : p.status === "scheduled" ? "accent" : ""}">${clock(p.at)}</span>
+    <div class="grow">
+      <div class="ellipsis" style="font-weight:600">${esc(p.title || "#" + p.id)}</div>
+      <div class="sub ellipsis">${esc(p.account)}${p.parts > 1 ? ` · ${p.part}/${p.parts}` : ""}</div>
+      <div class="tiny muted">${statusTag(p.status)}<span class="ellipsis">${esc(p.channel)}</span></div>
+      ${alerts.length ? `<div class="sub danger">${esc(alerts.join(" · "))}</div>` : ""}
+    </div>${icon("chev","chev s")}</button>`;
+}
+function calendarBody(data, pageSize) {
+  const {days, date, today, posts, oldest_late} = data;
+  const selected = days.find(d => d.date === date);
+  const first = days[0].date, last = days[6].date;
+  const count = (...keys) => days.reduce((n, d) => n + keys.reduce((sum, k) => sum + (d.counts[k] || 0), 0), 0);
+  const max = Math.max(1, ...days.map(d => d.total));
+  const prev = shiftDay(date, -7), next = shiftDay(date, 7);
+  const range = calendarLabel(first, {day:"numeric", month:first.slice(0,7) !== last.slice(0,7) ? "short" : undefined})
+    + " – " + calendarLabel(last, {day:"numeric",month:"short",year:"numeric"});
+  const strip = days.map(d => {
+    const problem = d.late || d.counts.failed;
+    const label = calendarLabel(d.date, {weekday:"long",day:"numeric",month:"long"});
+    return `<button class="cal-date ${problem ? "issue" : ""}" data-date="${d.date}" ${d.date < "1970-01-01" || d.date > "2100-12-31" ? "disabled" : ""} aria-pressed="${d.date === date}"
+      ${d.date === today ? 'aria-current="date"' : ""} aria-label="${esc(label)} · ${d.total}${problem ? " · " + t("cal_alert") : ""}">
+      <span>${calendarLabel(d.date,{weekday:"short"})}</span><b>${+d.date.slice(-2)}</b>
+      <span class="cal-load"><i style="height:${d.total ? Math.max(4, Math.round(d.total / max * 20)) : 0}px"></i></span>
+      <span class="mono">${d.total > 999 ? "999+" : d.total || "–"}</span></button>`;
+  }).join("");
+  const page = queueFilter.page;
+  const pages = Math.ceil(selected.total / pageSize);
+  const issue = days.some(d => d.late || d.counts.failed);
+  const overdue = oldest_late && oldest_late !== date && oldest_late >= "1970-01-01" && oldest_late <= "2100-12-31";
+  const available = days.filter(d => d.total && d.date >= "1970-01-01" && d.date <= "2100-12-31");
+  const jump = available.find(d => d.date > date) || available[0];
+  const summary = (n,k) => `<div><b>${num(n)}</b><span class="tiny muted">${t(k)}</span></div>`;
+  return `<div class="cal-top">
+      <button class="icon-btn" data-date="${prev}" aria-label="${t("cal_previous")}" ${prev < "1970-01-01" ? "disabled" : ""}>${icon("back")}</button>
+      <label class="cal-title">${esc(range)}
+        <input type="date" id="cal-pick" value="${date}" min="1970-01-01" max="2100-12-31" aria-label="${t("cal_pick")}"></label>
+      <button class="icon-btn" data-date="${next}" aria-label="${t("cal_next")}" ${next > "2100-12-31" ? "disabled" : ""}>${icon("chev")}</button></div>
+    <div class="cal-strip">${strip}</div>
+    <div class="cal-numbers list" aria-label="${t("cal_week")}">
+      ${summary(days.reduce((n,d)=>n+d.total,0),"cal_week")}${summary(count("scheduled","publishing"),"scheduled")}${summary(count("published"),"published")}${summary(count("draft"),"draft")}
+    </div>
+    ${issue ? `<p class="cap">${count("failed") ? t("failed") + " · " + count("failed") + ". " : ""}${t("cal_red")}</p>` : ""}
+    ${data.paused ? `<div class="notes"><div class="note">${icon("pause","s")}${t("paused_all")}</div></div>` : ""}
+    ${overdue ? `<button class="note cal-overdue" data-date="${oldest_late}">${icon("clock","s danger")}<span class="grow">${t("cal_oldest")} · ${calendarLabel(oldest_late,{day:"numeric",month:"short",year:"numeric"})}</span>${icon("chev","s")}</button>` : ""}
+    <div class="section">
+      <div class="head"><h2>${date === today ? t("today") + " · " : ""}${calendarLabel(date,{day:"numeric", month:"long"})}</h2><span class="tiny muted mono">${selected.total}</span></div>
+      <div class="list">${posts.length ? posts.map(calendarRow).join("") : `<div class="empty cal-empty"><p>${t("cal_empty")}</p>
+        ${jump ? `<button class="btn sm" data-date="${jump.date}">${t("cal_jump")} · ${calendarLabel(jump.date,{day:"numeric",month:"short"})}${icon("arrow","s")}</button>` : ""}</div>`}
+      </div>
+      ${pages > 1 ? `<div class="row cal-pages"><button class="btn sm" data-act="queue-previous" ${page === 0 ? "disabled" : ""}>${t("queue_previous")}</button>
+        <span class="tiny muted mono">${page + 1} / ${pages}</span>
+        <button class="btn sm" data-act="queue-next" ${page + 1 >= pages ? "disabled" : ""}>${t("queue_next")}</button></div>` : ""}
+    </div>`;
+}
+function selectCalendarDate(date) {
+  queueFilter.date = date;
+  queueFilter.page = 0;
+  return viewQueue(true);
+}
+
 async function viewQueue(quiet = false) {
   const request = ++queueFilter.request;
   const status = S.qtab;
+  const calendar = status === "calendar";
   const pageSize = 25;
   const tabs = [["approval", t("approval")], ["scheduled", t("scheduled")], ["publishing", t("queue_active")],
     ["draft", t("draft")], ["published", t("published")], ["failed", t("failed")]];
   if (!quiet) {
-    setView(`<div class="wrap"><div class="row"><h1 class="grow">${t("queue")}</h1>${pchip()}
+    setView(`<div class="wrap"><div class="row cal-head">
+      ${calendar ? `<button class="icon-btn" data-act="calendar-close" aria-label="${t("cal_back")}">${icon("back")}</button>` : ""}
+      <h1 class="grow">${t(calendar ? "calendar" : "queue")}</h1>${pchip()}
       <button class="icon-btn" data-act="queue-refresh" aria-label="${t("queue_refresh")}">${icon("refresh")}</button></div>
-      <div style="margin-top:14px">${seg("qtab", status, tabs)}</div><div id="qfilter"></div>
+      ${calendar ? "" : `<div style="margin-top:14px">${seg("qtab", status, tabs)}</div>
+      <button class="btn block" style="margin-top:10px" data-act="calendar-open">${icon("calendar","s accent")}${t("cal_full")}</button>`}
+      <div id="qfilter"></div>
       <div id="qlist"><div class="skeleton"></div><div class="skeleton"></div></div></div>`);
   }
   let posts = [], items = [];
@@ -1055,16 +1209,25 @@ async function viewQueue(quiet = false) {
       if (queueFilter.account && !accounts.some(a => a.id === queueFilter.account)) {
         queueFilter.account = queueFilter.page = 0;
       }
-      $("#qfilter").innerHTML = `<form class="list section" id="queue-search">
+      const active = [queueFilter.channel, queueFilter.account, queueFilter.search].filter(Boolean).length;
+      const tools = `<div class="row cal-tools"><span class="grow tiny muted" id="cal-zone">${esc(TZ)}</span>
+        <button class="btn sm" data-date="">${t("today")}</button>
+        <button class="btn sm ${active ? "primary" : ""}" data-act="calendar-filter" aria-controls="queue-search" aria-expanded="false">${t("cal_filters")}${active ? " · " + active : ""}</button></div>`;
+      $("#qfilter").innerHTML = `${calendar ? tools : ""}<form class="list ${calendar ? "cal-filters" : "section"}" id="queue-search" ${calendar ? "hidden" : ""}>
         ${channels.length < 2 ? "" : sel("queue_channel", t("queue_channel"), queueFilter.channel,
           [[0, t("queue_all_channels")], ...channels.map(c => [c.id, c.name])])}
         ${accounts.length < 2 ? "" : sel("queue_account", t("queue_account"), queueFilter.account,
           [[0, t("queue_all_accounts")], ...accounts.map(a => [a.id, a.name])])}
         ${inp("search", t("queue_search"), queueFilter.search, 'type="search" maxlength="120" enterkeyhint="search"')}
-        <div class="field"><button class="btn" type="submit">${t("queue_find")}</button></div></form>`;
+        <div class="field"><div class="btns"><button class="btn" type="submit">${t("queue_find")}</button>
+          ${active ? `<button class="btn" type="button" data-act="queue-clear">${t("cal_clear")}</button>` : ""}
+        </div></div></form>`;
       $("#queue-search").onsubmit = e => {
         e.preventDefault();
-        queueFilter.search = e.target.elements.search.value.trim();
+        const fields = e.target.elements;
+        queueFilter.search = fields.search.value.trim();
+        queueFilter.channel = +(fields.queue_channel?.value || 0);
+        queueFilter.account = +(fields.queue_account?.value || 0);
         queueFilter.page = 0;
         viewQueue();
       };
@@ -1074,11 +1237,27 @@ async function viewQueue(quiet = false) {
     const itemStatus = {failed: "failed", publishing: "new,downloading,processing"}[status];
     const postArgs = new URLSearchParams(args);
     postArgs.set("account", queueFilter.account);
+    if (calendar) {
+      postArgs.set("limit", pageSize);
+      if (queueFilter.date) postArgs.set("day", queueFilter.date);
+      const data = await api(`/api/app/queue/calendar?${postArgs}`);
+      if (request !== queueFilter.request || S.tab !== "queue") return;
+      TZ = data.tz;
+      $("#cal-zone").textContent = TZ;
+      queueFilter.date = data.date;
+      if (queueFilter.page && !data.posts.length) {
+        queueFilter.page = 0;
+        return viewQueue(true);
+      }
+      $("#qlist").innerHTML = calendarBody(data, pageSize);
+      return;
+    }
     [posts, items] = await Promise.all([api(`/api/app/posts?status=${status}&${postArgs}`),
       itemStatus && !queueFilter.account ? api(`/api/app/items?status=${itemStatus}&${args}`) : []]);
   } catch (e) {
-    if (!quiet && request === queueFilter.request && S.tab === "queue") {
-      $("#qlist").textContent = e.message;
+    if ((calendar || !quiet) && request === queueFilter.request && S.tab === "queue") {
+      if (!quiet) $("#qlist").textContent = e.message;
+      else if (calendar) queueFilter.date = $(".cal-date[aria-pressed=true]")?.dataset.date || "";
       fail(e);
     }
     return;
@@ -1177,6 +1356,11 @@ async function postSheet(id, p, statusMessage = "", captionDraft) {
   if (!p) {
     try { p = await api(`/api/app/posts/${id}`); } catch (e) { return fail(e); }
   }
+  const zone = p.tz || TZ;
+  TZ = zone;
+  const device = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const inCalendar = S.tab === "queue" && S.qtab === "calendar";
+  const different = device && device !== zone;
   const editable = ["approval", "scheduled", "failed"].includes(p.status) && can("editor");
   const reviewDirect = editable && p.direct_review && !p.checking_tiktok;
   const canMove = editable && !reviewDirect && !p.needs_review && ["scheduled", "failed"].includes(p.status);
@@ -1213,9 +1397,12 @@ async function postSheet(id, p, statusMessage = "", captionDraft) {
     ${p.can_check_tiktok || statusMessage ? `<p class="cap" id="tiktok-status-result" role="status">${esc(statusMessage)}</p>` : ""}
     ${canMove ? `<details class="list section"><summary class="item">${t("reschedule")}</summary>
       <form class="field" id="post-slot">
-        <label><span class="lbl">${t("reschedule_from")}</span><input type="datetime-local" name="when" required></label>
-        <button class="btn" type="submit">${t("find_slot")}</button>
+        ${different ? `<div class="slot-zones">${seg("clock_zone", inCalendar ? "schedule" : "device",
+            [["schedule",t("cal_schedule")],["device",t("cal_device")]])}</div>` : ""}
+        <label><span class="lbl" id="slot-label">${t("cal_time")} · ${esc(different && !inCalendar ? device : zone)}</span>
+          <input type="datetime-local" name="when" required></label>
         <div class="small" role="status" id="post-slot-result"></div>
+        <button class="btn" type="submit">${t("find_slot")}</button>
       </form></details>` : ""}</div>`;
   const sh = openSheet(p.title || "#" + p.id, html);
   const checkStatus = $("#check-tiktok-status", sh);
@@ -1260,40 +1447,74 @@ async function postSheet(id, p, statusMessage = "", captionDraft) {
   });
   const slot = $("#post-slot", sh);
   if (slot) {
-    let requested = 0;
-    let suggestedAt = 0;
+    let preview = null;
     const input = slot.elements.when;
-    const button = $("button", slot);
+    const button = $("button[type=submit]", slot);
+    const switches = [...slot.querySelectorAll("[data-seg] button")];
     const result = $("#post-slot-result", slot);
-    const showTime = ts => new Date(ts * 1000).toLocaleString(LANG, {dateStyle: "medium", timeStyle: "short"});
-    input.oninput = () => { requested = 0; result.textContent = ""; button.textContent = t("find_slot"); };
+    const local = () => slot.elements.clock_zone?.value === "device";
+    const format = (ts,timeZone) => new Date(ts * 1000).toLocaleString(LANG, {
+      dateStyle:"medium", timeStyle:"short", timeZone
+    });
+    const showTime = ts => format(ts,zone) + " · " + zone;
+    function reset() {
+      preview = null;
+      result.textContent = "";
+      button.textContent = t("find_slot");
+      button.classList.remove("primary");
+      $("#slot-label",slot).textContent = t("cal_time") + " · " + (local() ? device : zone);
+    }
+    input.oninput = reset;
+    for (const sw of switches) sw.addEventListener("click", () => {
+      if (sw.getAttribute("aria-pressed") === "true") return;
+      input.value = "";
+      setTimeout(reset);
+    });
     slot.onsubmit = async e => {
       e.preventDefault();
-      const ts = Math.floor(new Date(input.value).getTime() / 1000);
-      if (!Number.isSafeInteger(ts)) return;
+      const value = input.value;
+      if (!value) return;
       input.disabled = button.disabled = true;
+      for (const sw of switches) sw.disabled = true;
       try {
-        if (requested === ts) {
-          const updated = await api(`/api/app/posts/${id}`, {body: {action: "reschedule", at: ts,
-            expected_at: suggestedAt}});
+        if (preview && preview.value === value && preview.device === local()) {
+          const updated = await api(`/api/app/posts/${id}`, {body: {action: "reschedule", at: preview.not_before,
+            expected_at: preview.at, original_at: preview.original_at, original_status: preview.original_status, zone}});
+          if (stack.at(-1) !== sh) return;
           toast(t("slot_result", {time: showTime(updated.scheduled_at)}));
           closeSheet();
+          if (inCalendar) {
+            const parts = new Intl.DateTimeFormat("en-GB",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit"})
+              .formatToParts(new Date(updated.scheduled_at * 1000));
+            queueFilter.date = ["year","month","day"].map(k => parts.find(p => p.type === k).value).join("-");
+            queueFilter.page = 0;
+          }
           if (S.tab === "queue") viewQueue();
           if (S.tab === "air") viewAir();
         } else {
-          const next = await api(`/api/app/posts/${id}/slot?not_before=${ts}`);
-          requested = ts;
-          suggestedAt = next.at;
-          result.textContent = t("slot_result", {time: showTime(next.at)});
+          const args = new URLSearchParams({local_time:value,zone});
+          if (local()) args.set("device_zone",device);
+          const next = await api(`/api/app/posts/${id}/slot?${args}`);
+          if (next.original_at !== p.scheduled_at || next.original_status !== p.status) throw new Error(t("cal_changed"));
+          preview = {...next, value, device:local()};
+          result.textContent = t("slot_result", {time:showTime(next.at)});
+          if (different) {
+            const alternate = document.createElement("div");
+            alternate.className = "muted";
+            alternate.textContent = format(next.at,device) + " · " + device;
+            result.appendChild(alternate);
+          }
           button.textContent = t("confirm_slot");
+          button.classList.add("primary");
         }
       } catch (err) {
-        requested = 0;
-        result.textContent = "";
-        button.textContent = t("find_slot");
-        fail(err);
+        reset();
+        result.textContent = err.message === "Invalid or repeated local time" ? t("cal_dst")
+          : err.message.includes("Reopen the post") ? t("cal_changed") : err.message;
+      } finally {
+        input.disabled = button.disabled = false;
+        for (const sw of switches) sw.disabled = false;
       }
-      finally { input.disabled = button.disabled = false; }
     };
   }
 }
@@ -2047,7 +2268,11 @@ document.addEventListener("click", async (e) => {
   const segb = e.target.closest("[data-seg] button");
   if (segb) { const w = segb.parentElement; w.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b === segb)); const hid = w.nextElementSibling; if (hid && hid.type === "hidden") hid.value = segb.dataset.v;
     if (w.dataset.seg === "qtab") { S.qtab = segb.dataset.v; queueFilter.page = 0; viewQueue(); } return; }
-  const q = e.target.closest("[data-q]"); if (q) { S.qtab = q.dataset.q; queueFilter.channel = queueFilter.account = queueFilter.page = 0; queueFilter.search = ""; return go("queue"); }
+  const date = e.target.closest("[data-date]");
+  if (date) return selectCalendarDate(date.dataset.date);
+  const q = e.target.closest("[data-q]"); if (q) {
+    if (q.dataset.q === "calendar") { queueFilter.date = ""; queueFilter.returnTab = "scheduled"; }
+    S.qtab = q.dataset.q; queueFilter.channel = queueFilter.account = queueFilter.page = 0; queueFilter.search = ""; return go("queue"); }
   const post = e.target.closest("[data-post]"); if (post) return postSheet(+post.dataset.post);
   const ch = e.target.closest("[data-channel]"); if (ch) return channelSheet(+ch.dataset.channel);
   const ac = e.target.closest("[data-account]"); if (ac) { await loadBase(); return accountSheet(+ac.dataset.account); }
@@ -2084,6 +2309,21 @@ document.addEventListener("click", async (e) => {
       case "stats": return statsSheet();
       case "stats-refresh": { busy(a, true); const r = await api("/api/app/stats/refresh", {body: {}}); busy(a, false); toast(String(r.updated)); closeSheet(); return statsSheet(); }
       case "approve-all": { busy(a, true); const r = await api(`/api/app/approve-all?channel=${queueFilter.channel}`, {body: {}}); toast(t("approved_toast") + " · " + r.approved); S.home = null; return viewQueue(); }
+      case "calendar-open":
+        queueFilter.returnTab = S.qtab;
+        S.qtab = "calendar";
+        queueFilter.date = ""; queueFilter.page = 0; return viewQueue();
+      case "calendar-close": S.qtab = queueFilter.returnTab; queueFilter.page = 0; return viewQueue();
+      case "calendar-filter": {
+        const form = $("#queue-search");
+        form.hidden = !form.hidden;
+        a.setAttribute("aria-expanded", String(!form.hidden));
+        return;
+      }
+      case "queue-clear":
+        queueFilter.page = queueFilter.channel = queueFilter.account = 0;
+        queueFilter.search = "";
+        return viewQueue();
       case "queue-next": queueFilter.page++; return viewQueue();
       case "queue-previous": queueFilter.page = Math.max(0, queueFilter.page - 1); return viewQueue();
       case "queue-refresh": return viewQueue();
@@ -2111,7 +2351,8 @@ document.addEventListener("click", async (e) => {
   } catch (err) { busy(a, false); fail(err); }
 });
 document.addEventListener("change", async (e) => {
-  if (e.target.matches("#queue-search select")) {
+  if (e.target.id === "cal-pick" && e.target.value && e.target.validity.valid) return selectCalendarDate(e.target.value);
+  if (e.target.matches("#queue-search select") && S.qtab !== "calendar") {
     if (e.target.name === "queue_account") queueFilter.account = +e.target.value;
     else queueFilter.channel = +e.target.value;
     queueFilter.page = 0;
@@ -2145,10 +2386,11 @@ async function start() {
   const linkedProfile = +qs.get("profile") || 0;
   const linkedChannel = +qs.get("channel") || 0;
   if (S.profiles.some(profile => profile.id === linkedProfile)) S.profile = linkedProfile;
-  if (want === "queue" && Number.isSafeInteger(linkedChannel) && linkedChannel > 0) {
+  if (want === "calendar") S.qtab = "calendar";
+  if ((want === "queue" || want === "calendar") && Number.isSafeInteger(linkedChannel) && linkedChannel > 0) {
     queueFilter.channel = linkedChannel;
   }
-  renderTabs(); go(["channels", "queue", "accounts", "more"].includes(want) ? want : (loginId ? "accounts" : "air"));
+  renderTabs(); go(want === "calendar" ? "queue" : ["channels", "queue", "accounts", "more"].includes(want) ? want : (loginId ? "accounts" : "air"));
   if (want === "updates") updatesSheet();
   if (Number.isSafeInteger(postId) && postId > 0) postSheet(postId);
   // Deeplink from the group bot: /login <id> → open the sign-in window
