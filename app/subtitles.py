@@ -67,16 +67,16 @@ def transcribe(path: Path, model_name: str = "small", language: str = "auto") ->
 
 
 def _ass_time(t: float) -> str:
-    t = max(0.0, t)
-    h = int(t // 3600)
-    m = int(t % 3600 // 60)
-    s = t % 60
-    return f"{h}:{m:02d}:{s:05.2f}"
+    # Round before splitting into fields so 59.999 becomes 0:01:00.00.
+    seconds, fraction = divmod(round(max(0.0, t) * 100), 100)
+    minutes, seconds = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}:{minutes:02d}:{seconds:02d}.{fraction:02d}"
 
 
 def _ass_color(hex_value: str, default: str = "FFFFFF") -> str:
     value = (hex_value or "").lstrip("#").upper()
-    if len(value) != 6:
+    if len(value) != 6 or any(c not in "0123456789ABCDEF" for c in value):
         value = default
     return f"&H00{value[4:6]}{value[2:4]}{value[0:2]}"
 
@@ -103,11 +103,12 @@ def chunks(words: list, per: int = 3, max_gap: float = 0.8) -> list[tuple[float,
 
 def write_ass(path: Path, words: list, size: tuple[int, int], cfg: dict) -> Path:
     w, h = size
-    font_size = int(cfg.get("size") or 72) * h // 1920
+    font_size = max(1, int(cfg.get("size") or 72) * h // 1920)
+    side = max(1, w // 18)
     margin = {"middle": h // 2 - font_size, "lower": int(h * 0.26)}.get(cfg.get("position"), int(h * 0.26))
     style = (f"Style: Main,Inter,{font_size},{_ass_color(cfg.get('color'))},&H000000FF,"
              f"{_ass_color(cfg.get('outline'), '000000')},&H64000000,-1,0,0,0,100,100,0,0,1,"
-             f"{max(2, font_size // 14)},0,2,60,60,{margin},1")
+             f"{max(1, font_size // 14)},0,2,{side},{side},{margin},1")
     lines = ["[Script Info]", "ScriptType: v4.00+", f"PlayResX: {w}", f"PlayResY: {h}",
              "WrapStyle: 0", "", "[V4+ Styles]",
              "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
@@ -116,7 +117,9 @@ def write_ass(path: Path, words: list, size: tuple[int, int], cfg: dict) -> Path
              style, "", "[Events]",
              "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
     for a, b, text in chunks(words, int(cfg.get("words") or 3)):
-        text = text.replace("{", "(").replace("}", ")").replace("\n", " ")
+        text = " ".join(text.replace("{", "(").replace("}", ")").split())
+        if not text or b <= a:
+            continue
         if cfg.get("uppercase"):
             text = text.upper()
         lines.append(f"Dialogue: 0,{_ass_time(a)},{_ass_time(b)},Main,,0,0,0,,{text}")

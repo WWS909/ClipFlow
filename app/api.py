@@ -21,6 +21,7 @@ import threading
 import time
 from datetime import date
 from pathlib import Path
+from typing import Annotated
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
@@ -28,10 +29,10 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, contains_eager
 
 from . import (auth, browser, channel_checks, core, direct, farm, jobs, montage, pipeline, planner,
-               profiles, safety, scheduler, sources, tg, updates)
+               profiles, safety, scheduler, sources, tg, updates, video_links)
 from .config import settings as env
 from .db import get_db
 from .models import (Account, Asset, Channel, ChannelCheck, ChannelTarget, Clip, Event, Item, Member, Post, Preset,
@@ -59,13 +60,36 @@ def _check(kind: str, ident: str, e: int, s: str) -> None:
         raise HTTPException(403, "bad link")
 
 
+def export_name(clip: Clip, kind: str) -> str:
+    part = f"-part-{clip.part}-of-{clip.parts}" if clip.parts > 1 else ""
+    suffix = "-cover.jpg" if kind == "cover" else ".mp4"
+    return f"ClipFlow-{clip.id}{part}{suffix}"
+
+
+def export_files(clip: Clip | None) -> list[dict]:
+    if not clip:
+        return []
+    files = []
+    for kind, path in (("export", clip.path), ("cover", clip.thumb)):
+        if not path or not Path(path).is_file():
+            continue
+        try:
+            size = Path(path).stat().st_size
+        except OSError:
+            continue
+        if size:
+            files.append({"kind": kind, "size": size, "name": export_name(clip, kind),
+                          "url": sign(kind, str(clip.id), hours=1)})
+    return files
+
+
 @router.api_route("/media/{kind}/{ident}", methods=["GET", "HEAD"])
 def media(kind: str, ident: str, e: int = 0, s: str = "", db: Session = Depends(get_db)):
     _check(kind, ident, e, s)
     path: str = ""
-    if kind in ("clip", "thumb"):
+    if kind in ("clip", "thumb", "export", "cover"):
         clip = db.get(Clip, int(ident)) if ident.isdigit() else None
-        path = (clip.path if kind == "clip" else clip.thumb) if clip else ""
+        path = (clip.path if kind in ("clip", "export") else clip.thumb) if clip else ""
     elif kind == "asset":
         a = db.get(Asset, int(ident)) if ident.isdigit() else None
         path = a.path if a else ""
@@ -75,8 +99,14 @@ def media(kind: str, ident: str, e: int = 0, s: str = "", db: Session = Depends(
     elif kind == "preview":
         cand = core.media_dir("previews") / f"{ident}.mp4"
         path = str(cand) if re.fullmatch(r"[\w-]{6,40}", ident) else ""
-    if not path or not Path(path).exists():
+    if not path or not Path(path).is_file():
         raise HTTPException(404, "file is gone")
+    if kind in ("export", "cover"):
+        # Keep attachment headers off the player and the TikTok transfer URL.
+        return FileResponse(path, filename=export_name(clip, kind),
+                            media_type="video/mp4" if kind == "export" else "image/jpeg",
+                            headers={"Cache-Control": "private, no-store",
+                                     "Access-Control-Allow-Origin": "https://web.telegram.org"})
     return FileResponse(path, media_type=mimetypes.guess_type(path)[0] or "application/octet-stream",
                         headers={"Cache-Control": "private, max-age=3600"})
 
@@ -129,11 +159,14 @@ def account_view(a: Account, *, include_proxy: bool = True) -> dict:
             "warmup": safety.warmup_day(a), "low_reach": bool((a.options or {}).get("low_reach"))}
 
 
-def channel_view(db: Session, c: Channel) -> dict:
-    queued = db.scalar(select(func.count(Post.id)).where(
-        Post.channel_id == c.id, Post.status.in_(("approval", "scheduled")))) or 0
-    published = db.scalar(select(func.count(Post.id)).where(
-        Post.channel_id == c.id, Post.status == "published")) or 0
+def channel_view(db: Session, c: Channel, *, counts=None, group: int | None = None) -> dict:
+    if counts is None:
+        counts = dict(db.execute(select(Post.status, func.count()).where(
+            Post.channel_id == c.id).group_by(Post.status)).all())
+    if group is None:
+        group = tg.group_id(db, c.profile_id)
+    queued = counts.get("scheduled", 0) + counts.get("approval", 0)
+    published = counts.get("published", 0)
     return {"id": c.id, "profile_id": c.profile_id, "name": c.name, "source_kind": c.source_kind, "source_ref": c.source_ref,
             "source_title": c.source_title, "enabled": c.enabled, "approval": c.approval,
             "since": c.since, "only_shorts": c.only_shorts, "max_duration": c.max_duration,
@@ -142,8 +175,8 @@ def channel_view(db: Session, c: Channel) -> dict:
             "platform_captions": (c.options or {}).get("platform_captions") or {},
             "preset_id": c.preset_id, "schedule": scheduler_view(c.schedule), "options": c.options or {},
             "targets": [a.id for a in c.targets], "topic": bool(c.topic_id),
-            "topic_url": tg.topic_link(tg.group_id(db, c.profile_id), c.topic_id),
-            "group_connected": bool(tg.group_id(db, c.profile_id)),
+            "topic_url": tg.topic_link(group, c.topic_id),
+            "group_connected": bool(group),
             "queued": queued, "published": published}
 
 
@@ -153,17 +186,23 @@ def scheduler_view(s: dict | None) -> dict:
             "per_day": n["per_day"], "gap": n["gap"], "jitter": n["jitter"], "delay": n["delay"]}
 
 
-def post_view(db: Session, p: Post) -> dict:
+def post_view(db: Session, p: Post, *, metadata: tuple[str, bool, bool] | None = None) -> dict:
     clip = p.clip
-    item = db.get(Item, clip.item_id) if clip else None
+    if metadata is None:
+        item = clip.item if clip else None
+        title = item.title if item else ""
+    else:
+        title, enabled, earlier = metadata
     acc = p.account
     alive = bool(clip and Path(clip.path).exists())
     wait = ""
     if p.status == "scheduled":
-        ch = db.get(Channel, p.channel_id)
-        earlier = bool(clip and clip.part > 1 and db.scalar(
-            select(Post.id).where(Post.id == p.id, pipeline.waiting_for_part())))
-        wait = planner.wait_reason(ch is None or ch.enabled, acc, earlier)
+        if metadata is None:
+            ch = db.get(Channel, p.channel_id)
+            enabled = ch is None or ch.enabled
+            earlier = bool(clip and clip.part > 1 and db.scalar(
+                select(Post.id).where(Post.id == p.id, pipeline.waiting_for_part())))
+        wait = planner.wait_reason(enabled, acc, earlier)
     return {"id": p.id, "clip_id": p.clip_id, "channel_id": p.channel_id, "account_id": p.account_id,
             "account": pipeline._account_label(acc), "platform": acc.platform if acc else "",
             "direct_review": direct.enabled(acc) and (p.status != "scheduled" or not direct.approved(p)),
@@ -175,7 +214,7 @@ def post_view(db: Session, p: Post) -> dict:
             "needs_review": p.status == "failed" and pipeline.post_needs_review(p),
             "checking_tiktok": pipeline.checking_tiktok(p),
             "tracking_tiktok_draft": p.status == "draft" and p.tiktok_check_until > now(),
-            "url": p.remote_url, "title": item.title if item else "",
+            "url": p.remote_url, "title": title,
             "has_metrics": bool(p.stats_at and (p.stats_at == p.stats_attempt_at or p.views)),
             "views": p.views, "likes": p.likes, "comments": p.comments,
             "part": clip.part if clip else 1, "parts": clip.parts if clip else 1,
@@ -185,8 +224,9 @@ def post_view(db: Session, p: Post) -> dict:
             "shot": sign("shot", str(p.id)) if p.debug_shot and Path(p.debug_shot).exists() else ""}
 
 
-def item_view(i: Item) -> dict:
-    return {"id": i.id, "channel_id": i.channel_id, "title": i.title, "url": i.url, "status": i.status,
+def item_view(i: Item, channel: str = "", enabled: bool = True) -> dict:
+    return {"channel": channel, "enabled": enabled, "retry_at": i.retry_at,
+            "id": i.id, "channel_id": i.channel_id, "title": i.title, "url": i.url, "status": i.status,
             "error": i.error, "published_at": i.published_at, "created_at": i.created_at,
             "duration": i.duration, "attempts": i.attempts}
 
@@ -329,6 +369,9 @@ class ChannelIn(BaseModel):
     options: dict = Field(default_factory=dict)
     platform_captions: PlatformCaptions | None = None
     targets: list[int] = Field(default_factory=list)
+    previous_targets: list[int] | None = None
+    backfill: bool = True  # Versions before 0.5 always included three recent days.
+    since_now: bool = False
 
 
 def _apply_channel(db: Session, c: Channel, body: ChannelIn, allowed: list[int] | None = None) -> None:
@@ -348,8 +391,15 @@ def _apply_channel(db: Session, c: Channel, body: ChannelIn, allowed: list[int] 
     c.source_ref = body.source_ref.strip()
     c.max_duration = max(0, body.max_duration)
     c.poll_minutes = min(1440, max(2, body.poll_minutes))
-    c.since = body.since or c.since or now()
-    c.preset_id = body.preset_id if body.preset_id and db.get(Preset, body.preset_id) else None
+    c.since = now() if body.since_now else (body.since or c.since or now())
+    preset = db.get(Preset, body.preset_id) if body.preset_id else None
+    if preset and allowed is not None and preset.profile_id not in allowed:
+        _404()
+    c.preset_id = preset.id if preset else None
+    try:
+        scheduler.normalized(body.schedule, validate=True)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     c.schedule = scheduler_view(body.schedule)
     if not c.name.strip():
         c.name = c.source_ref.rstrip("/").split("/")[-1] or "Manual"
@@ -364,7 +414,19 @@ def _apply_channel(db: Session, c: Channel, body: ChannelIn, allowed: list[int] 
 @router.get("/api/app/channels")
 def channels(user: dict = Depends(viewer), db: Session = Depends(get_db)):
     q = scoped(select(Channel).order_by(Channel.id), Channel.profile_id, user)
-    return [channel_view(db, c) for c in db.scalars(q).all()]
+    rows = db.scalars(q).all()
+    if not rows:
+        return []
+    ids = scoped(select(Channel.id), Channel.profile_id, user)
+    counts = {}
+    for cid, status, n in db.execute(select(Post.channel_id, Post.status, func.count()).where(
+            Post.channel_id.in_(ids), Post.status.in_(("approval", "scheduled", "published"))
+    ).group_by(Post.channel_id, Post.status)):
+        counts.setdefault(cid, {})[status] = n
+    groups = dict(db.execute(scoped(select(Profile.id, Profile.group_id), Profile.id, user)).all())
+    common = tg.group_id(db)
+    return [channel_view(db, c, counts=counts.get(c.id, {}), group=groups.get(c.profile_id) or common)
+            for c in rows]
 
 
 @router.post("/api/app/channels")
@@ -385,11 +447,27 @@ def channel_update(cid: int, body: ChannelIn, user: dict = Depends(editor), db: 
     c = own(user, db.get(Channel, cid))
     old_name = c.name
     old_targets = {a.id for a in c.targets}
-    _apply_channel(db, c, body, user.get("_allowed"))
+    if body.previous_targets is not None and set(body.previous_targets) != old_targets:
+        raise HTTPException(409, "Destinations changed. Reopen the channel.")
+    allowed = user.get("_allowed")
+    if allowed is not None and any(a.profile_id not in allowed for a in c.targets):
+        raise HTTPException(409, "A channel destination belongs to another profile.")
+    _apply_channel(db, c, body, allowed)
+    db.flush()
+    removed = old_targets - set(body.targets)
+    if removed:
+        # Preserve history and unresolved deliveries. A worker that has already
+        # started sending will finish, but no pending post should start later.
+        db.execute(update(Post).where(
+            Post.channel_id == cid, Post.account_id.in_(removed),
+            Post.status.in_(("scheduled", "approval")), Post.needs_review.is_(False),
+            (Post.tiktok_check_at == 0) | (Post.tiktok_check_until <= now()),
+        ).values(status="skipped", error="Destination removed from the channel"))
     db.commit()
     db.refresh(c)
-    if {a.id for a in c.targets} - old_targets:
-        pipeline.backfill_posts(db, c)          # recent videos also go to the new accounts
+    added = {a.id for a in c.targets} - old_targets
+    if added and body.backfill:
+        pipeline.backfill_posts(db, c, target_ids=added)
     if old_name != c.name:
         tg.rename_topic(db, c)
     return channel_view(db, c)
@@ -398,7 +476,7 @@ def channel_update(cid: int, body: ChannelIn, user: dict = Depends(editor), db: 
 @router.delete("/api/app/channels/{cid}")
 def channel_delete(cid: int, user: dict = Depends(editor), db: Session = Depends(get_db)):
     c = own(user, db.get(Channel, cid))
-    gid = tg.group_id(db)
+    gid = tg.group_id(db, c.profile_id)
     if gid and c.topic_id:
         tg.call("closeForumTopic", {"chat_id": gid, "message_thread_id": c.topic_id})
     core.event(db, f"Channel «{c.name}» deleted", "warn")
@@ -536,17 +614,54 @@ def channel_add_url(cid: int, body: UrlIn, user: dict = Depends(editor), db: Ses
     return item_view(item)
 
 
+class LinkImport(BaseModel):
+    urls: list[Annotated[str, Field(max_length=2048)]] = Field(min_length=1, max_length=video_links.LIMIT)
+    # A null route is a read-only preview. Echo the previewed route to add the selection.
+    route: dict | None = None
+
+
+@router.post("/api/app/channels/{cid}/links")
+def import_links(cid: int, body: LinkImport, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    c = own(user, db.get(Channel, cid))
+    if user.get("_profile") and c.profile_id != user["_profile"]:
+        _404()
+    targets = []
+    for account in sorted(c.targets, key=lambda a: a.id):
+        own(user, account)
+        targets.append({"id": account.id, "name": pipeline._account_label(account),
+                        "platform": account.platform, "method": account.method,
+                        "confirm": c.approval or direct.enabled(account),
+                        "inbox": account.method == "api" and not direct.enabled(account)})
+    route = {"channel": c.id, "name": c.name, "profile": c.profile_id, "enabled": c.enabled,
+             "approval": c.approval, "preset": c.preset_id, "targets": targets,
+             "max_duration": c.max_duration, "schedule": scheduler_view(c.schedule),
+             "tz": core.tz(db).key, "visibility": (c.options or {}).get("visibility", "public"),
+             "made_for_kids": bool((c.options or {}).get("made_for_kids"))}
+    if body.route is not None and body.route != route:
+        raise HTTPException(409, "Channel changed. Check the links again.")
+    if body.route is not None and not targets:
+        raise HTTPException(409, "Choose a destination in the channel first.")
+    rows = video_links.batch(db, cid, body.urls, save=body.route is not None)
+    return {"rows": rows, "route": route}
+
+
 @router.post("/api/app/channels/{cid}/upload")
 async def channel_upload(cid: int, file: UploadFile = File(...), title: str = Form(""),
                          user: dict = Depends(editor), db: Session = Depends(get_db)):
     c = own(user, db.get(Channel, cid))
     tmp = core.media_dir("incoming") / f"up_{secrets.token_hex(6)}{Path(file.filename or 'v.mp4').suffix or '.mp4'}"
     await _save_upload(file, tmp, MAX_UPLOAD_MB)
-    if not montage.probe(tmp).width:
+    try:
+        try:
+            media = await asyncio.to_thread(montage.probe, tmp)
+        except montage.MontageError as exc:
+            raise HTTPException(400, "cannot read the video") from exc
+        if not media.width or media.duration <= 0:
+            raise HTTPException(400, "not a video")
+        item = pipeline.add_manual(db, c, tmp, title=(title or Path(file.filename or "").stem)[:500])
+        return item_view(item)
+    finally:
         tmp.unlink(missing_ok=True)
-        raise HTTPException(400, "not a video")
-    item = pipeline.add_manual(db, c, tmp, title=title or Path(file.filename or "").stem)
-    return item_view(item)
 
 
 # ------------------------------------------------------------------ items & queue
@@ -556,19 +671,33 @@ def queue_matches(db: Session, column, term: str):
     return column.icontains(term, autoescape=True)
 
 
+def match_source(db: Session, term: str):
+    parsed = video_links.parse(term)
+    if parsed:
+        return Item.source_vid == parsed.vid
+    return (queue_matches(db, Item.title, term) | queue_matches(db, Item.url, term)
+            | queue_matches(db, Item.source_vid, term))
+
+
+def match_post(db: Session, term: str):
+    return (match_source(db, term) | queue_matches(db, Post.caption, term)
+            | queue_matches(db, Post.youtube_heading, term))
+
+
 @router.get("/api/app/items")
 def items(status: str = "", channel: int = 0, limit: int = Query(50, ge=1, le=200),
-          offset: int = Query(0, ge=0), search: str = Query("", max_length=120),
+          offset: int = Query(0, ge=0), search: str = Query("", max_length=2048),
           user: dict = Depends(viewer), db: Session = Depends(get_db)):
-    q = scoped(select(Item).join(Channel, Item.channel_id == Channel.id), Channel.profile_id, user) \
+    q = scoped(select(Item, Channel.name, Channel.enabled).join(
+        Channel, Item.channel_id == Channel.id), Channel.profile_id, user) \
         .order_by(Item.id.desc())
     if status:
         q = q.where(Item.status.in_(status.split(",")))
     if channel:
         q = q.where(Item.channel_id == channel)
     if search.strip():
-        q = q.where(queue_matches(db, Item.title, search.strip()))
-    return [item_view(i) for i in db.scalars(q.offset(offset).limit(limit)).all()]
+        q = q.where(match_source(db, search.strip()))
+    return [item_view(i, name, enabled) for i, name, enabled in db.execute(q.offset(offset).limit(limit))]
 
 
 class ItemAction(BaseModel):
@@ -582,7 +711,10 @@ def item_action(iid: int, body: ItemAction, user: dict = Depends(editor), db: Se
         if not pipeline.retry_item(db, i, ("failed", "skipped", "new")):
             raise HTTPException(409, "The video is already being processed")
     elif body.action == "skip" and i.status in ("new", "failed"):
-        i.status = "skipped"
+        changed = db.execute(update(Item).where(Item.id == iid, Item.status == i.status,
+                                                Item.attempts == i.attempts).values(status="skipped"))
+        if changed.rowcount != 1:
+            raise HTTPException(409, "The video is already being processed")
     else:
         raise HTTPException(400, "not now")
     db.commit()
@@ -591,10 +723,19 @@ def item_action(iid: int, body: ItemAction, user: dict = Depends(editor), db: Se
 
 @router.get("/api/app/posts")
 def posts(status: str = "", channel: int = 0, limit: int = Query(60, ge=1, le=200),
-          offset: int = Query(0, ge=0), search: str = Query("", max_length=120),
+          offset: int = Query(0, ge=0), search: str = Query("", max_length=2048),
           account: int = Query(0, ge=0),
           user: dict = Depends(viewer), db: Session = Depends(get_db)):
-    q = scoped(select(Post).join(Channel, Post.channel_id == Channel.id), Channel.profile_id, user)
+    # Load titles, channels and part dependencies with the page, including
+    # the active account/clip objects used by the detail serializer.
+    q = (select(Post, Item.title, Channel.enabled, pipeline.waiting_for_part()).select_from(Post)
+         .join(Channel, Post.channel_id == Channel.id)
+         .join(Account, Account.id == Post.account_id)
+         .join(Clip, Clip.id == Post.clip_id).join(Item, Item.id == Clip.item_id)
+         .options(contains_eager(Post.account), contains_eager(Post.clip)))
+    q = scoped(q, Channel.profile_id, user)
+    if user.get("_allowed") is not None:
+        q = q.where(Account.profile_id.in_(user["_allowed"]))
     if status:
         q = q.where(Post.status.in_(status.split(",")))
     if channel:
@@ -602,21 +743,20 @@ def posts(status: str = "", channel: int = 0, limit: int = Query(60, ge=1, le=20
     if account:
         q = q.where(Post.account_id == account)
     if search.strip():
-        term = search.strip()
-        q = q.join(Clip, Clip.id == Post.clip_id).join(Item, Item.id == Clip.item_id).where(
-            queue_matches(db, Item.title, term) | queue_matches(db, Post.caption, term))
+        q = q.where(match_post(db, search.strip()))
     if status in ("scheduled", "approval", "approval,scheduled"):
         q = q.order_by(Post.status, Post.scheduled_at, Post.id)
     elif status in ("published", "draft"):
         q = q.order_by(Post.published_at.desc(), Post.id.desc())
     else:
         q = q.order_by(Post.id.desc())
-    return [post_view(db, p) for p in db.scalars(q.offset(offset).limit(limit)).all()]
+    return [post_view(db, p, metadata=(title, enabled, earlier))
+            for p, title, enabled, earlier in db.execute(q.offset(offset).limit(limit))]
 
 
 @router.get("/api/app/queue/calendar")
 def calendar(day: date | None = None, channel: int = Query(0, ge=0), account: int = Query(0, ge=0),
-             search: str = Query("", max_length=120), limit: int = Query(25, ge=1, le=100),
+             search: str = Query("", max_length=2048), limit: int = Query(25, ge=1, le=100),
              offset: int = Query(0, ge=0), user: dict = Depends(viewer), db: Session = Depends(get_db)):
     if day and not 1970 <= day.year <= 2100:
         raise HTTPException(400, "Date out of range")
@@ -631,7 +771,7 @@ def calendar(day: date | None = None, channel: int = Query(0, ge=0), account: in
     if account:
         filters.append(Post.account_id == account)
     if term := search.strip():
-        filters.append(queue_matches(db, Item.title, term) | queue_matches(db, Post.caption, term))
+        filters.append(match_post(db, term))
     return planner.week(db, day, filters, offset, limit)
 
 
@@ -650,6 +790,7 @@ def queue_filters(user: dict = Depends(viewer), db: Session = Depends(get_db)):
 @router.get("/api/app/posts/{pid}")
 def post_get(pid: int, user: dict = Depends(viewer), db: Session = Depends(get_db)):
     post = own_ch(user, db, db.get(Post, pid))
+    own(user, post.account)
     return post_details(db, post, user)
 
 
@@ -661,6 +802,7 @@ def post_details(db: Session, post: Post, user: dict) -> dict:
     can_check = (auth.allowed(user["_role"], "editor") and pipeline.can_check_tiktok(post, now())
                  and (allowed is None or post.account.profile_id in allowed))
     return {**post_view(db, post), "channel_name": channel.name, "tz": core.tz(db).key,
+            "files": export_files(post.clip),
             "telegram_url": tg.topic_link(gid, channel.topic_id),
             "source_url": item.url if item and item.url.startswith(("https://", "http://")) else "",
             "can_check_tiktok": can_check}
@@ -733,6 +875,8 @@ class PostAction(BaseModel):
     action: str
     caption: str = Field(default="", max_length=5000)
     youtube_heading: str | None = Field(default=None, max_length=100)
+    previous_caption: str | None = Field(default=None, max_length=5000)
+    previous_heading: str | None = Field(default=None, max_length=100)
     at: int = 0
     expected_at: int = Field(default=0, ge=0)
     original_at: int | None = Field(default=None, ge=0)
@@ -744,7 +888,11 @@ class PostAction(BaseModel):
 @router.post("/api/app/posts/{pid}")
 def post_action(pid: int, body: PostAction, user: dict = Depends(editor), db: Session = Depends(get_db)):
     p = own_ch(user, db, db.get(Post, pid))
+    own(user, p.account)
     a = body.action
+    if ((body.previous_caption is not None and p.caption != body.previous_caption)
+            or (body.previous_heading is not None and p.youtube_heading != body.previous_heading)):
+        raise HTTPException(409, core.t(core.lang(db), "caption_changed"))
     checked = False
     if a in ("now", "retry", "reschedule", "skip") and pipeline.checking_tiktok(p):
         raise HTTPException(409, "ClipFlow is still checking the original TikTok upload")
@@ -756,8 +904,11 @@ def post_action(pid: int, body: PostAction, user: dict = Depends(editor), db: Se
             p.status != "scheduled" or not direct.approved(p)):
         raise HTTPException(409, "Confirm TikTok Direct Post for this video first")
     if a in ("approve", "now") and p.status == "approval":
-        pipeline.approve_clip(db, p.clip_id, at_once=(a == "now"))
-        if p.tg_message:
+        # This card shows one account. The Telegram clip prompt and bulk
+        # action remain available to approve multiple ordinary destinations.
+        if not pipeline.schedule_post(db, p, at=now() if a == "now" else 0):
+            raise HTTPException(409, core.t(core.lang(db), "approval_wait"))
+        if p.tg_message and not pipeline.awaiting_approval(db, p.clip_id):
             tg.edit_markup(p.tg_chat, p.tg_message, None)
     elif a == "now" and p.status in ("scheduled", "failed"):
         if not pipeline.schedule_post(db, p, at=now(), restart=True, checked=checked):
@@ -781,14 +932,21 @@ def post_action(pid: int, body: PostAction, user: dict = Depends(editor), db: Se
         db.commit()
         if changed.rowcount != 1:
             raise HTTPException(409, "The video state changed. Reopen its card.")
-        if p.tg_message:
+        if p.tg_message and (direct.enabled(p.account) or not pipeline.awaiting_approval(db, p.clip_id)):
             tg.edit_markup(p.tg_chat, p.tg_message, None)
     elif a == "caption" and p.status in ("approval", "scheduled", "failed"):
         if not body.caption.strip():
             raise HTTPException(400, "empty caption")
-        p.caption = body.caption.strip()
-        if body.youtube_heading is not None and p.account and p.account.platform == "youtube":
-            p.youtube_heading = body.youtube_heading.strip()
+        if len(body.caption.strip()) > pipeline.PLATFORM_LIMITS.get(p.account.platform, 2200):
+            raise HTTPException(400, "Caption exceeds the platform limit")
+        values = {"caption": body.caption.strip()}
+        if body.youtube_heading is not None and p.account.platform == "youtube":
+            values["youtube_heading"] = body.youtube_heading.strip()
+        changed = db.execute(update(Post).where(
+            Post.id == pid, Post.status == p.status, Post.scheduled_at == p.scheduled_at,
+            Post.caption == p.caption, Post.youtube_heading == p.youtube_heading).values(**values))
+        if changed.rowcount != 1:
+            raise HTTPException(409, "The video state changed. Reopen its card.")
         db.commit()
     else:
         raise HTTPException(400, "not possible for this post now")
@@ -1258,12 +1416,12 @@ async def preset_preview(body: PreviewIn, user: dict = Depends(editor), db: Sess
             if source and cfg["subtitles"].get("enabled") and transcriber is None:
                 raise montage.MontageError("faster-whisper is required to preview subtitles")
             outs = montage.render(src, work, cfg, title=title, assets=assets, seed=body.item_id or 1,
-                                  transcriber=transcriber, tts=tts)
+                                  transcriber=transcriber, tts=tts, first_part_only=True)
             if not outs:
                 raise montage.MontageError("The preset did not produce a video")
             dest = core.media_dir("previews") / f"{ident}.mp4"
             shutil.move(str(outs[0].path), dest)
-            return len(outs)
+            return outs[0].parts
         try:
             parts = await asyncio.to_thread(go)
         except montage.MontageError as e:
@@ -1400,11 +1558,11 @@ def approve_all(channel: int = Query(0, ge=0), user: dict = Depends(editor), db:
     if channel:
         q = q.where(Post.channel_id == channel)
     n = 0
-    for clip_id in db.scalars(q).all():
-        posts = pipeline.approve_clip(db, clip_id)
-        for p in posts:
-            if p.tg_message:
-                tg.edit_markup(p.tg_chat, p.tg_message, None)
+    for clip_id in db.scalars(q.order_by(Post.clip_id)).all():
+        posts = pipeline.approve_clip(db, clip_id, allowed_profiles=user.get("_allowed"))
+        if posts and not pipeline.awaiting_approval(db, clip_id):
+            for chat, message in {(p.tg_chat, p.tg_message) for p in posts if p.tg_message}:
+                tg.edit_markup(chat, message, None)
         n += len(posts)
     return {"approved": n}
 
@@ -1744,14 +1902,15 @@ def _has(module: str) -> bool:
 
 async def _save_upload(file: UploadFile, dest: Path, max_mb: int) -> None:
     size = 0
-    with open(dest, "wb") as f:
-        while True:
-            chunk = await file.read(1024 * 1024)
-            if not chunk:
-                break
-            size += len(chunk)
-            if size > max_mb * 1024 * 1024:
-                f.close()
-                dest.unlink(missing_ok=True)
-                raise HTTPException(413, f"bigger than {max_mb} MB")
-            f.write(chunk)
+    complete = False
+    try:
+        with dest.open("wb") as output:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > max_mb * 1024 * 1024:
+                    raise HTTPException(413, f"bigger than {max_mb} MB")
+                output.write(chunk)
+        complete = True
+    finally:
+        if not complete:
+            dest.unlink(missing_ok=True)

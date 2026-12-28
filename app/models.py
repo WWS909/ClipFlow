@@ -40,7 +40,7 @@ class Profile(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(80), default="")
     color: Mapped[str] = mapped_column(String(9), default="#d4ff3a")
-    group_id: Mapped[int] = mapped_column(Integer, default=0)       # own forum group, 0 = the common one
+    group_id: Mapped[int] = mapped_column(BigInteger, default=0)       # own forum group, 0 = the common one
     errors_topic: Mapped[int] = mapped_column(Integer, default=0)
     logs_topic: Mapped[int] = mapped_column(Integer, default=0)       # "Logs" topic for info/ok events
     hashtags: Mapped[str] = mapped_column(String(500), default="")  # default for new channels
@@ -234,7 +234,7 @@ class Post(Base):
     stats_attempt_at: Mapped[int] = mapped_column(Integer, default=0)
     day_views: Mapped[int] = mapped_column(Integer, default=-1)
     stats_at: Mapped[int] = mapped_column(Integer, default=0)
-    tg_chat: Mapped[int] = mapped_column(Integer, default=0)      # the approval message
+    tg_chat: Mapped[int] = mapped_column(BigInteger, default=0)      # the approval message
     tg_message: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[int] = mapped_column(Integer, default=now)
 
@@ -244,7 +244,7 @@ class Post(Base):
 
 class Member(Base):
     __tablename__ = "members"
-    tg_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tg_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     name: Mapped[str] = mapped_column(String(120), default="")
     role: Mapped[str] = mapped_column(String(16), default="editor")  # admin | editor | viewer
     profiles: Mapped[list] = mapped_column(JSON, default=list)       # [] = every profile

@@ -217,6 +217,16 @@ button.item:active { background: var(--panel-2); }
 .route { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); flex-wrap: wrap; margin-top: 2px; }
 .player { width: 100%; max-height: 62vh; aspect-ratio: 9/16; background: #000; border-radius: var(--r-lg); display: block; object-fit: contain; }
 
+/* ---------- link import */
+#links-form .lbl.row { display:flex; }
+#links-preview { scroll-margin-top:64px; }
+#links-preview h2, .link-url { overflow-wrap:anywhere; }
+#links-preview [data-result]:not([data-result=ready]) { cursor:default; color:var(--muted); }
+.link-url { display:block; margin-top:4px; color:var(--muted); font:12px/1.45 var(--mono); }
+.check input:focus-visible + .box { outline:2px solid var(--accent-text); outline-offset:2px; }
+.links-actions { position:sticky; bottom:0; padding:14px 0 calc(12px + var(--safe-b)); background:var(--bg); z-index:1; }
+#links-form textarea { font-size:16px; }
+#links-form .tag svg { display:block; margin:3px 0; }
 /* ---------- sheets */
 .sheet { position: fixed; inset: 0; z-index: 40; background: var(--bg); overflow-y: auto; -webkit-overflow-scrolling: touch;
          padding-bottom: calc(24px + var(--safe-b)); transform: translateY(16px); opacity: 0;
@@ -355,6 +365,7 @@ button.item:active { background: var(--panel-2); }
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
     <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5.5v13M15 5.5v13"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></symbol>
     <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15.5V4.5M7.5 9 12 4.5 16.5 9M4.5 15v3.5a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5V15"/></symbol>
     <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 11A7.5 7.5 0 0 0 6.2 6.5L4.5 8.2M4.5 4.5v3.7h3.7M4.5 13a7.5 7.5 0 0 0 13.3 4.5l1.7-1.7M19.5 19.5v-3.7h-3.7"/></symbol>
@@ -407,6 +418,20 @@ ru: {
   montage: "Монтаж", no_montage: "Без монтажа", schedule: "Расписание", windows: "Когда можно публиковать",
   add_window: "Ещё промежуток", per_day: "В день на аккаунт", gap: "Пауза между постами, мин", jitter: "Случайный разброс, мин",
   yt_options: "Для YouTube", visibility: "Видимость", public: "Открытый", unlisted: "По ссылке", private: "Закрытый",
+  file_export:"Скачать MP4", file_cover:"Обложка", file_expired:"Открой карточку заново, чтобы обновить ссылку.",
+  links_edit:"Изменить", links_setup:"Выбери аккаунт в настройках канала и сохрани изменения.",
+  links_wait:"Обработка продолжится после запуска канала.", links_max:"До {n} с",
+  include_recent:"Добавить видео за последние 3 дня", include_hint:"Только для новых получателей. Применяются настройки одобрения канала.",
+  remove_targets:"Убрать выбранные аккаунты? Ожидающие одобрения и запланированные отправки на них будут пропущены. Начатые отправки продолжатся.",
+  window_invalid:"Укажи начало и конец каждого интервала. Чтобы разрешить весь день, удали интервалы.",
+  save_first:"Сначала сохрани изменения подписи.",
+  links_title:"Импорт видео", links_hint:"По одной ссылке на строку", links_preview:"Проверить ссылки",
+  links_help:"До 30 ссылок на ролики за раз. Проверим формат и повторы в канале. Скачивание начнётся после добавления.",
+  links_limit:"До 30 ссылок по 2048 знаков", links_pick:"Выбери видео", links_confirm:"С подтверждением",
+  links_schedule:"По расписанию", links_repeat:"Повтор в списке", links_exists:"Уже в канале", links_invalid:"Нужна ссылка на ролик",
+  links_submit:"Добавить в очередь · {n}", links_none:"Нет выбранных видео", links_done:"Добавлено в очередь · {n}",
+  links_existing_count:"Уже были в канале · {n}", links_changed:"Настройки канала изменились. Проверь ссылки ещё раз.",
+  links_next:"Ход обработки виден во вкладке «В работе». Готовые ролики перейдут на одобрение или в расписание.",
   kids: "Для детей", check_now: "Проверить сейчас", add_by_link: "Видео по ссылке", upload_video: "Загрузить видео",
   enabled: "Канал включён", topic_hint: "Под канал создаётся своя тема в группе Telegram.",
   status_approval: "ждёт", status_scheduled: "в плане", status_published: "вышло", status_failed: "ошибка",
@@ -501,7 +526,9 @@ ru: {
   cal_changed: "Расписание изменилось. Открой карточку заново.",
   wait_previous_part: "Ждёт предыдущую часть",
   queue_channel: "Канал", queue_all_channels: "Все каналы", queue_previous: "Назад", queue_next: "Дальше",
-  queue_search: "Название или подпись", queue_find: "Найти",
+  approve_scope:"Одобрить все обычные отправки в этой очереди, включая другие страницы? TikTok Direct Post останется на ручном подтверждении.",
+  retry_when:"Следующая попытка · {time}", skip_source:"Пропустить исходник? Он не попадёт в монтаж и публикацию.",
+  queue_search: "Название, подпись или ссылка", queue_find: "Найти",
   queue_account: "Аккаунт", queue_all_accounts: "Все аккаунты", queue_active: "В работе",
   queue_refresh: "Обновить очередь", queue_sending: "Отправляется",
   wait_cooldown: "Временная пауза аккаунта", wait_checking: "Проверяется вход", wait_account_check: "Нужно проверить аккаунт",
@@ -607,6 +634,20 @@ en: {
   montage: "Montage", no_montage: "No montage", schedule: "Schedule", windows: "When posting is allowed",
   add_window: "Another range", per_day: "Per day per account", gap: "Gap between posts, min", jitter: "Random shift, min",
   yt_options: "For YouTube", visibility: "Visibility", public: "Public", unlisted: "Unlisted", private: "Private",
+  file_export:"Download MP4", file_cover:"Cover", file_expired:"Reopen the post to refresh the download link.",
+  links_edit:"Edit", links_setup:"Choose a destination in the channel settings and save it first.",
+  links_wait:"Processing will resume when the channel is enabled.", links_max:"Up to {n} s",
+  include_recent:"Include videos from the last 3 days", include_hint:"New destinations only. Channel approval settings apply.",
+  remove_targets:"Remove these accounts? Pending approvals and scheduled posts for them will be skipped. Uploads already in progress will continue.",
+  window_invalid:"Set the start and end of each window. Remove windows for all-day posting.",
+  save_first:"Save your caption edits first.",
+  links_title:"Import videos", links_hint:"One video link per line", links_preview:"Check links",
+  links_help:"Up to 30 links. Check formats and channel duplicates before adding videos. Downloads start after confirmation.",
+  links_limit:"Up to 30 links of 2048 characters each", links_pick:"Select videos", links_confirm:"Approval required",
+  links_schedule:"On schedule", links_repeat:"Repeated in list", links_exists:"Already in channel", links_invalid:"Use a video link",
+  links_submit:"Add to queue · {n}", links_none:"No videos selected", links_done:"Added to queue · {n}",
+  links_existing_count:"Already in channel · {n}", links_changed:"Channel settings changed. Check links again.",
+  links_next:"Track processing in the active queue. Completed videos move to approval or the schedule.",
   kids: "Made for kids", check_now: "Check now", add_by_link: "Video by link", upload_video: "Upload video",
   enabled: "Channel on", topic_hint: "The channel gets its own topic in the Telegram group.",
   status_approval: "waiting", status_scheduled: "planned", status_published: "out", status_failed: "failed",
@@ -701,7 +742,9 @@ en: {
   cal_changed: "Schedule changed. Reopen the post.",
   wait_previous_part: "Waiting for an earlier part",
   queue_channel: "Channel", queue_all_channels: "All channels", queue_previous: "Previous", queue_next: "Next",
-  queue_search: "Title or caption", queue_find: "Search",
+  approve_scope:"Approve all standard uploads in this queue, including other pages? TikTok Direct Post still needs separate confirmation.",
+  retry_when:"Next attempt · {time}", skip_source:"Skip this source video? It will not be processed or published.",
+  queue_search: "Title, caption or link", queue_find: "Search",
   queue_account: "Account", queue_all_accounts: "All accounts", queue_active: "In progress",
   queue_refresh: "Refresh queue", queue_sending: "Uploading",
   wait_cooldown: "Account temporarily paused", wait_checking: "Checking sign-in", wait_account_check: "Account needs attention",
@@ -1004,8 +1047,102 @@ async function viewChannels() {
   }).join("");
   setView(`<div class="wrap">
     <div class="row"><h1 class="grow">${t("channels")}</h1>${pchip()}${can("editor") ? `<button class="btn sm primary" data-act="new-channel">${icon("plus", "s")}${t("add")}</button>` : ""}</div>
+    ${rows && can("editor") ? `<button class="btn block" style="margin-top:14px" data-act="add-url">${icon("link","s accent")}${t("links_title")}</button>` : ""}
     <div class="section" style="margin-top:14px">${rows ? `<div class="list">${rows}</div>` : `<div class="list"><div class="empty"><h2>${t("no_channels")}</h2><p>${t("no_channels_hint")}</p></div></div>`}</div>
   </div>`);
+}
+
+function linkSheet(id) {
+  const choices = S.channels.map(c => [c.id, (S.profiles.length > 1 && !S.profile
+    ? (S.profiles.find(p => p.id === c.profile_id)?.name || "") + " · " : "") + c.name]);
+  const sh = openSheet(t("links_title"), `<form class="wrap" id="links-form">
+    <div id="links-source"><div class="list">${sel("channel", t("queue_channel"), id || choices[0][0], choices)}
+      <label class="field"><span class="lbl row"><span class="grow">YouTube · TikTok</span><span id="links-count" class="mono"></span></span>
+      <textarea name="urls" rows="5" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${t("links_hint")}"></textarea></label></div>
+    <p class="cap">${t("links_help")}</p></div>
+    <div id="links-preview" aria-live="polite"></div>
+    <div class="links-actions"><button type="submit" class="btn primary block"></button></div></form>`);
+  const form = $("#links-form", sh), check = $("button[type=submit]", form);
+  const preview = $("#links-preview", sh), count = $("#links-count", sh);
+  const input = form.elements.urls, picker = form.elements.channel, source = $("#links-source", sh);
+  const entries = () => input.value.split(/\r?\n/).map(u => u.trim()).filter(Boolean);
+  let route = null, rows = [], pending = false;
+  const selected = () => [...preview.querySelectorAll("input:checked")].map(el => rows[+el.value].url);
+  function refresh() {
+    const links = entries(), invalid = links.length > 30 || links.some(v => v.length > 2048);
+    count.textContent = links.length + " / 30";
+    count.classList.toggle("danger", invalid);
+    const n = route ? selected().length : links.length;
+    check.disabled = pending || !n || invalid || (route && !route.targets.length);
+    check.innerHTML = pending ? '<span class="spin"></span>' : invalid ? t("links_limit")
+      : route && !route.targets.length ? t("channel_no_target") : route ? n ? t("links_submit", {n}) : t("links_none") : icon("link","s") + t("links_preview");
+  }
+  function reset() { route = null; rows = []; source.hidden = false; preview.replaceChildren(); refresh(); }
+  input.oninput = picker.onchange = reset;
+  preview.onchange = refresh;
+  refresh();
+  function render(urls) {
+    source.hidden = true;
+    const visibility = ["public","private","unlisted"].includes(route.visibility) ? t(route.visibility) : "";
+    const windows = route.schedule.windows.join(", ");
+    const targetList = route.targets.map(a => `<div class="item">
+      <div class="grow"><div class="ellipsis">${esc(a.name)}</div>
+      <div class="sub">${t(a.confirm ? "links_confirm" : "links_schedule")}${a.inbox ? " · " + t("draft") : ""}${a.platform === "youtube" ? " · " + visibility : ""}</div></div></div>`).join("");
+    const ready = rows.filter(r => r.status === "ready").length;
+    preview.innerHTML = `<div class="section" style="margin-top:0"><div class="head"><h2>${esc(route.name)}</h2><button id="links-edit" class="btn sm" type="button">${t("links_edit")}</button></div>
+      ${!route.enabled ? `<p class="cap danger">${t("wait_channel_paused")}</p>` : ""}
+      ${targetList ? `<div class="list">${targetList}</div><p class="cap">${esc(windows)} · ${esc(route.tz)}${route.max_duration ? " · " + t("links_max",{n:route.max_duration}) : ""}</p>` : `<p class="cap danger">${t("links_setup")}</p>`}
+      </div><div class="section"><div class="head"><h2>${t("links_pick")}</h2><span class="mono tiny muted">${ready} / ${rows.length}</span></div>
+      <div class="list">${rows.map((row, i) => {
+        const valid = row.status === "ready", bad = row.status === "invalid";
+        const label = row.platform ? row.platform === "youtube" ? "YouTube" : "TikTok" : t("links_invalid");
+        return `<label class="check" data-result="${row.status}">
+          ${valid ? `<input type="checkbox" value="${i}" checked><span class="box">${icon("check","s")}</span>` : icon(bad ? "alert" : "link", bad ? "danger" : "muted")}
+          <span class="grow"><span class="row small"><span class="grow">${label}</span>
+          ${valid || bad ? "" : `<span class="tiny muted">${t("links_" + row.status)}</span>`}</span>
+          <span class="link-url">${esc((row.url || urls[i]).replace(/^https?:\/\/(www\.)?/, ""))}</span></span></label>`;
+      }).join("")}</div></div>`;
+  }
+  form.onsubmit = async e => {
+    e.preventDefault();
+    if (check.disabled || pending) return;
+    const cid = +picker.value, urls = route ? selected() : entries(), save = !!route;
+    pending = input.disabled = picker.disabled = true;
+    preview.inert = true;
+    refresh();
+    try {
+      const data = await api(`/api/app/channels/${cid}/links`, {body:{urls, route}});
+      if (stack.at(-1) !== sh) return;
+      if (!save) {
+        route = data.route; rows = data.rows;
+        render(urls);
+        $("#links-edit",sh).onclick = () => { reset(); sh.scrollTop = 0; input.focus(); };
+        sh.scrollTop = 0;
+      } else {
+        const n = data.rows.filter(r => r.status === "added").length;
+        S.home = null;
+        form.innerHTML = `<div class="next"><div class="row"><span class="tag on">${icon("check","s")}</span>
+          <span class="grow ellipsis">${esc(data.route.name)}</span></div>
+          <h2 class="section">${t("links_done",{n})}</h2>
+          ${n < urls.length ? `<p class="cap">${t("links_existing_count",{n:urls.length-n})}</p>` : ""}
+          <p class="cap">${t(data.route.enabled ? "links_next" : "links_wait")}</p></div>
+          <div class="section"><button type="button" id="links-queue" class="btn block primary">${icon("queue","s")}${t("queue_active")}</button></div>`;
+        sh.scrollTop = 0;
+        $("#links-queue",sh).onclick = () => {
+          while (stack.length) closeSheet();
+          Object.assign(queueFilter, {page:0, search:"", account:0, channel:cid});
+          S.qtab = "publishing"; go("queue");
+        };
+      }
+    } catch (err) {
+      if (err.status === 409) { reset(); toast(t("links_changed"), true); }
+      else fail(err);
+    } finally {
+      pending = input.disabled = picker.disabled = false;
+      preview.inert = false;
+      refresh();
+    }
+  };
 }
 
 function sw(name, on, label, hint = "") {
@@ -1022,7 +1159,8 @@ async function channelSheet(id) {
     caption_template: "{title}\n\n{hashtags}", hashtags: (curProfile() || {}).hashtags || "", strip_tags: "#shorts #short", preset_id: S.presets[0]?.id || null, targets: [], since: 0,
     schedule: {windows: ["09:00-23:00"], per_day: 3, gap: 90, jitter: 15}, options: {visibility: "public"}};
   const ro = !can("editor");
-  const sinceDate = c.since ? new Date(c.since * 1000).toISOString().slice(0, 10) : "";
+  const sinceTime = new Date((c.since || 0) * 1000);
+  const sinceDate = c.since ? new Date(sinceTime.getTime() - sinceTime.getTimezoneOffset()*60000).toISOString().slice(0, 10) : "";
   const accs = S.accounts.filter(a => !c.profile_id || a.profile_id === c.profile_id || c.targets.includes(a.id)).map(a => `<label class="check"><input type="checkbox" name="target" value="${a.id}" ${c.targets.includes(a.id) ? "checked" : ""}><span class="box">${icon("check", "s")}</span><div class="grow"><div>${esc(accLabel(a))}</div><div class="sub">${t("st_" + a.status)}</div></div></label>`).join("");
   const html = `
   ${id ? `<div class="wrap" style="padding-bottom:0"><div class="list">
@@ -1046,6 +1184,7 @@ async function channelSheet(id) {
     </div>
     <div class="section"><div class="head"><h2>${t("where")}</h2></div>
       <div class="list">${accs || `<div class="empty small">${t("no_accounts_yet")}</div>`}</div>
+      ${id ? `<div id="history-option" hidden><div class="list" style="margin-top:10px">${sw("backfill",false,t("include_recent"),t("include_hint"))}</div></div>` : ""}
       <div class="list" style="margin-top:10px">${sw("approval", c.approval, t("approval_mode"), t("approval_hint"))}</div></div>
     <div class="section"><div class="head"><h2>${t("caption")}</h2></div>
       <div class="list"><label class="field"><span class="lbl">${t("caption_tpl")}</span><textarea name="caption_template" rows="3">${esc(c.caption_template)}</textarea>
@@ -1079,26 +1218,37 @@ async function channelSheet(id) {
   </form>`;
   const sh = openSheet(id ? c.name : t("new_channel"), html);
   const f = $("#chform", sh);
+  if (id) f.addEventListener("change", e => {
+    if (e.target.name === "target") f.backfill.checked = false;
+    $("#history-option",f).hidden = ![...f.querySelectorAll("[name=target]:checked")].some(x => !c.targets.includes(+x.value));
+  });
   const syncSrc = () => { const k = f.source_kind.value; f.querySelectorAll("[data-src]").forEach(el => el.hidden = !el.dataset.src.split(" ").includes(k === "youtube" ? "yt" : k === "tiktok" ? "tt" : "x")); $("[data-since]", f).hidden = f.since_mode.value !== "date"; };
   syncSrc(); f.addEventListener("change", syncSrc);
   f.addEventListener("input", (e) => { if (e.target.matches("[data-tags]")) $("[data-tags-warn]", f).hidden = (e.target.value.match(/#?[\wа-яё]+/gi) || []).length <= 5; }); f.addEventListener("click", e => { if (e.target.closest("[data-seg]")) setTimeout(syncSrc); });
   f.addEventListener("submit", async (e) => {
     e.preventDefault(); const btn = f.querySelector("[type=submit]"); busy(btn, true);
-    const wins = [...f.querySelectorAll(".win")].map(w => `${w.querySelector("[data-a]").value}-${w.querySelector("[data-b]").value}`).filter(x => /\d/.test(x));
-    const since = f.since_mode.value === "date" && f.since_date.value ? Math.floor(new Date(f.since_date.value + "T00:00:00").getTime() / 1000) : (id ? (c.since || 0) : 0);
+    const wins = [...f.querySelectorAll(".win")].map(w => {
+      const a = $("[data-a]",w).value, b = $("[data-b]",w).value;
+      return a && b && (a !== b || a === "00:00") ? a + "-" + (b === "00:00" ? "24:00" : b) : "";
+    });
+    if (wins.includes("")) { busy(btn,false); return toast(t("window_invalid"),true); }
+    const since = f.since_mode.value === "date" && f.since_date.value && f.since_date.value !== sinceDate
+      ? Math.floor(new Date(f.since_date.value + "T00:00:00").getTime()/1000) : c.since || 0;
     const body = {name: f.name.value, source_kind: f.source_kind.value, source_ref: f.source_ref.value, enabled: f.enabled.checked, approval: f.approval.checked,
-      only_shorts: f.only_shorts.checked, max_duration: +f.max_duration.value || 0, poll_minutes: +f.poll_minutes.value || 10, since: f.since_mode.value === "now" && !id ? 0 : since,
+      only_shorts: f.only_shorts.checked, max_duration: +f.max_duration.value || 0, poll_minutes: +f.poll_minutes.value || 10, since, since_now: f.since_mode.value === "now" && f.source_kind.value !== "manual",
+      previous_targets: id ? c.targets : null, backfill: !!f.backfill?.checked,
       caption_template: f.caption_template.value, hashtags: f.hashtags.value, strip_tags: f.strip_tags.value, preset_id: f.preset_id.value ? +f.preset_id.value : null,
       platform_captions: {tiktok: f.caption_tiktok.value, youtube_title: f.caption_youtube_title.value,
         youtube_description: f.caption_youtube_description.value},
       schedule: {windows: wins, per_day: +f.per_day.value || 0, gap: +f.gap.value || 0, jitter: +f.jitter.value || 0, delay: +f.delay.value || 0},
       options: {visibility: f.visibility.value, made_for_kids: f.made_for_kids.checked},
       targets: [...f.querySelectorAll("[name=target]:checked")].map(x => +x.value)};
+    if (id && c.targets.some(a => !body.targets.includes(a)) && !confirm(t("remove_targets"))) { busy(btn,false); return; }
     try { await api(id ? `/api/app/channels/${id}` : "/api/app/channels", {method: id ? "PUT" : "POST", body}); toast(t("saved")); closeSheet(); S.channels._ok = false; if (S.tab === "channels") viewChannels(); else go("channels"); }
     catch (err) { fail(err); } finally { busy(btn, false); }
   });
 }
-const winRow = (w) => { const [a, b] = String(w).split("-"); return `<div class="win"><input type="time" data-a value="${esc(a || "09:00")}"><span class="muted">—</span><input type="time" data-b value="${esc(b === "24:00" ? "23:59" : b || "23:00")}"><span class="grow"></span><button type="button" class="icon-btn" data-act="del-win" aria-label="${t("delete")}">${icon("x", "s")}</button></div>`; };
+const winRow = (w) => { const [a, b] = String(w).split("-"); return `<div class="win"><input type="time" data-a value="${esc(a || "09:00")}"><span class="muted">—</span><input type="time" data-b value="${esc(b === "24:00" ? "00:00" : b || "23:00")}"><span class="grow"></span><button type="button" class="icon-btn" data-act="del-win" aria-label="${t("delete")}">${icon("x", "s")}</button></div>`; };
 
 /* ---------------------------------------------------------------- queue */
 /* ---------------------------------------------------------------- publishing calendar */
@@ -1218,7 +1368,7 @@ async function viewQueue(quiet = false) {
           [[0, t("queue_all_channels")], ...channels.map(c => [c.id, c.name])])}
         ${accounts.length < 2 ? "" : sel("queue_account", t("queue_account"), queueFilter.account,
           [[0, t("queue_all_accounts")], ...accounts.map(a => [a.id, a.name])])}
-        ${inp("search", t("queue_search"), queueFilter.search, 'type="search" maxlength="120" enterkeyhint="search"')}
+        ${inp("search", t("queue_search"), queueFilter.search, 'type="search" maxlength="2048" enterkeyhint="search"')}
         <div class="field"><div class="btns"><button class="btn" type="submit">${t("queue_find")}</button>
           ${active ? `<button class="btn" type="button" data-act="queue-clear">${t("cal_clear")}</button>` : ""}
         </div></div></form>`;
@@ -1270,9 +1420,22 @@ async function viewQueue(quiet = false) {
     queueFilter.page--;
     return viewQueue();
   }
-  const itemRows = items.map(i => `<div class="item"><div class="thumb" style="display:grid;place-items:center">${i.status === "failed" ? icon("alert", "s danger") : '<span class="pulse"></span>'}</div>
-      <div class="grow"><div class="ellipsis">${esc(i.title || i.url || "#" + i.id)}</div><div class="sub ${i.status === "failed" ? "danger" : ""}" style="white-space:normal">${esc(i.status === "failed" ? i.error : t("i_" + i.status))}</div></div>
-      ${i.status === "failed" && can("editor") ? `<button class="btn sm" data-item-retry="${i.id}">${t("retry")}</button>` : ""}</div>`).join("");
+  const itemRows = items.map(i => {
+    const failed = i.status === "failed", waiting = i.status === "new";
+    const retry = waiting && i.retry_at > Date.now() / 1000;
+    const state = failed ? i.error : waiting && !i.enabled ? t("wait_channel_paused")
+      : retry ? t("retry_when",{time:when(i.retry_at)}) : t("i_" + i.status);
+    return `<div class="item" data-source="${i.id}">
+      <div class="grow"><div class="row small">${failed ? icon("alert","s danger") : waiting ? icon("link","s muted") : '<span class="pulse"></span>'}
+        <span class="ellipsis muted">${esc(i.channel)}</span></div>
+        <div class="ellipsis" style="margin-top:4px">${esc(i.title || i.url || "#" + i.id)}</div>
+        <div class="sub ${failed ? "danger" : ""}" style="white-space:normal;overflow-wrap:anywhere">${esc(state)}</div>
+        ${retry && i.error ? `<details><summary class="tiny muted">${t("error")}</summary><p class="small" style="overflow-wrap:anywhere">${esc(i.error)}</p></details>` : ""}
+        ${(waiting || failed) && can("editor") ? `<div class="btns" style="margin-top:8px">
+          ${failed || retry ? `<button class="btn sm" data-item-action="retry">${t("retry")}</button>` : ""}
+          <button class="btn sm ghost" data-item-action="skip">${t("skip")}</button></div>` : ""}
+      </div></div>`;
+  }).join("");
   let body = "";
   if (!posts.length) {
     if (!items.length) body = `<div class="section"><div class="list"><div class="empty">${t("queue_empty")}</div></div></div>`;
@@ -1352,6 +1515,15 @@ async function directForm(sh, p) {
   };
 }
 
+function downloadButtons(files) {
+  if (!files?.length) return "";
+  return `<div class="btns" style="margin-top:10px">${files.map(file => {
+    const size = file.size < 1048576 ? Math.ceil(file.size / 1024) + " KB" : (file.size / 1048576).toFixed(1) + " MB";
+    return `<a class="btn sm" download="${esc(file.name)}" href="${esc(file.url)}" rel="noreferrer">${icon("download","s accent")}
+      ${t("file_" + file.kind)}<span class="tiny muted">${size}</span></a>`;
+  }).join("")}</div>`;
+}
+
 async function postSheet(id, p, statusMessage = "", captionDraft) {
   if (!p) {
     try { p = await api(`/api/app/posts/${id}`); } catch (e) { return fail(e); }
@@ -1367,6 +1539,7 @@ async function postSheet(id, p, statusMessage = "", captionDraft) {
   const html = `<div class="wrap">
     ${p.channel_name ? `<div class="small muted ellipsis">${esc(p.channel_name)}</div>` : ""}
     ${p.video ? `<video class="player" src="${esc(p.video)}" controls playsinline preload="metadata" ${p.thumb ? `poster="${esc(p.thumb)}"` : ""}></video>` : ""}
+    ${downloadButtons(p.files)}
     <div class="row" style="margin-top:14px">${statusTag(p.status)}<span class="small muted grow ellipsis">${esc(p.account)}${p.parts > 1 ? ` · ${t("part")} ${p.part}/${p.parts}` : ""} · ${dur(p.duration)}</span>
       <span class="mono small">${p.status === "published" ? when(p.published_at) : p.scheduled_at ? when(p.scheduled_at) : ""}</span></div>
     ${p.wait ? `<div class="notes"><div class="note">${icon("pause", "s")}${t("wait_" + p.wait)}</div></div>` : ""}
@@ -1379,7 +1552,7 @@ async function postSheet(id, p, statusMessage = "", captionDraft) {
       ${editable ? `<div class="list">${sw("checked_platform", false, t("retry_checked"))}</div>` : ""}` : ""}
     <div class="section"><div class="list">
       ${p.youtube_heading ? `<label class="field"><span class="lbl">${t("youtube_heading")}</span><input id="pheading" maxlength="100" value="${esc(p.youtube_heading)}" ${editable ? "" : "readonly"}></label>` : ""}
-      <label class="field"><span class="lbl">${t(p.youtube_heading ? "youtube_description" : "caption")}</span><textarea id="pcap" rows="6" ${reviewDirect ? 'maxlength="2200"' : ""} ${editable ? "" : "readonly"}>${esc(editable ? captionDraft ?? p.caption : p.caption)}</textarea></label></div>
+      <label class="field"><span class="lbl">${t(p.youtube_heading ? "youtube_description" : "caption")}</span><textarea id="pcap" rows="6" ${editable ? "" : "readonly"}>${esc(editable ? captionDraft ?? p.caption : p.caption)}</textarea>${editable ? '<div class="hint mono" id="caption-count"></div>' : ""}</label></div>
       ${p.tiktok_inbox ? `<p class="cap">${t("tiktok_draft_caption")}</p>` : ""}</div>
     ${reviewDirect ? `<form id="direct-review" class="section"><div class="skeleton"></div></form>` : ""}
     <div class="section btns">
@@ -1391,7 +1564,7 @@ async function postSheet(id, p, statusMessage = "", captionDraft) {
       ${p.url ? `<a class="btn block" href="${esc(p.url)}" target="_blank" rel="noopener">${icon("link", "s")}${t("open_post")}</a>` : ""}
       ${p.source_url ? `<a class="btn" href="${esc(p.source_url)}" target="_blank" rel="noopener">${t("open_source")}</a>` : ""}
       ${p.telegram_url ? `<a class="btn" href="${esc(p.telegram_url)}" data-tg-link>${t("open_telegram_post")}</a>` : ""}
-      ${p.tiktok_inbox && p.caption ? `<button class="btn" id="copy-post-caption">${t("copy_caption")}</button>` : ""}
+      ${p.caption ? `<button class="btn" id="copy-post-caption">${t("copy_caption")}</button>` : ""}
       ${p.can_check_tiktok ? `<button class="btn" id="check-tiktok-status">${t("tiktok_status_button")}</button>` : ""}
     </div>
     ${p.can_check_tiktok || statusMessage ? `<p class="cap" id="tiktok-status-result" role="status">${esc(statusMessage)}</p>` : ""}
@@ -1405,6 +1578,18 @@ async function postSheet(id, p, statusMessage = "", captionDraft) {
         <button class="btn" type="submit">${t("find_slot")}</button>
       </form></details>` : ""}</div>`;
   const sh = openSheet(p.title || "#" + p.id, html);
+  const openedAt = Date.now();
+  sh.querySelectorAll("a[download]").forEach(link => {
+    link.onclick = e => {
+      if (Date.now() - openedAt >= 3600 * 1000) { e.preventDefault(); return toast(t("file_expired"),true); }
+      if (!tg?.downloadFile || location.protocol !== "https:") return;
+      try {
+        if (tg.isVersionAtLeast && !tg.isVersionAtLeast("8.0")) return;
+        tg.downloadFile({url:link.href, file_name:link.download});
+        e.preventDefault();
+      } catch (_) { /* The ordinary download link remains available. */ }
+    };
+  });
   const checkStatus = $("#check-tiktok-status", sh);
   if (checkStatus) checkStatus.onclick = async () => {
     busy(checkStatus, true);
@@ -1433,17 +1618,43 @@ async function postSheet(id, p, statusMessage = "", captionDraft) {
       caption.select();
     }
   };
+  const caption = $("#pcap", sh), heading = $("#pheading", sh);
+  const unsaved = () => caption.value !== p.caption || (heading && heading.value !== p.youtube_heading);
+  if (editable) {
+    const limit = p.platform === "tiktok" ? 2200 : 5000;
+    const counter = $("#caption-count",sh);
+    function updateLength() {
+      const n = Array.from(caption.value.trim()).length;
+      counter.textContent = n + " / " + limit;
+      counter.classList.toggle("danger", n > limit);
+      $("[data-pa=caption]",sh).disabled = !n || n > limit;
+    }
+    caption.addEventListener("input",updateLength);
+    updateLength();
+  }
   const checked = $("[name=checked_platform]", sh);
   if (reviewDirect) directForm(sh,p);
   else if (checked) checked.onchange = () => { $("[data-pa=retry]", sh).disabled = !checked.checked; };
   sh.addEventListener("click", async (e) => {
     const b = e.target.closest("[data-pa]"); if (!b) return;
+    if (b.dataset.pa !== "caption" && b.dataset.pa !== "skip" && unsaved()) return toast(t("save_first"),true);
     busy(b, true);
-    try { await api(`/api/app/posts/${id}`, {body: {action: b.dataset.pa, caption: $("#pcap", sh).value,
-      youtube_heading: $("#pheading", sh)?.value, checked_platform: !!checked?.checked}});
+    try {
+      const saved = await api(`/api/app/posts/${id}`, {body: {action: b.dataset.pa,
+        ...(b.dataset.pa === "caption" ? {caption:caption.value, youtube_heading:heading?.value} : {}),
+        previous_caption:p.caption, previous_heading:p.youtube_heading, checked_platform:!!checked?.checked}});
+      if (stack.at(-1) !== sh) return;
       toast(b.dataset.pa === "skip" ? t("skipped_toast") : b.dataset.pa === "caption" ? t("saved") : t("approved_toast"));
-      if (b.dataset.pa !== "caption") { closeSheet(); S.home = null; if (S.tab === "queue") viewQueue(); else if (S.tab === "air") viewAir(); } }
-    catch (err) { fail(err); } finally { busy(b, false); }
+      if (b.dataset.pa === "caption") {
+        p.caption = saved.caption; p.youtube_heading = saved.youtube_heading;
+        caption.value = saved.caption;
+        if (heading) heading.value = saved.youtube_heading;
+        if (p.direct_review || saved.direct_review) { closeSheet(); await postSheet(id); }
+      } else {
+        closeSheet(); S.home = null;
+        if (S.tab === "queue") viewQueue(); else if (S.tab === "air") viewAir();
+      }
+    } catch (err) { fail(err); } finally { busy(b, false); }
   });
   const slot = $("#post-slot", sh);
   if (slot) {
@@ -1472,6 +1683,7 @@ async function postSheet(id, p, statusMessage = "", captionDraft) {
     });
     slot.onsubmit = async e => {
       e.preventDefault();
+      if (unsaved()) return toast(t("save_first"),true);
       const value = input.value;
       if (!value) return;
       input.disabled = button.disabled = true;
@@ -1479,7 +1691,7 @@ async function postSheet(id, p, statusMessage = "", captionDraft) {
       try {
         if (preview && preview.value === value && preview.device === local()) {
           const updated = await api(`/api/app/posts/${id}`, {body: {action: "reschedule", at: preview.not_before,
-            expected_at: preview.at, original_at: preview.original_at, original_status: preview.original_status, zone}});
+            expected_at: preview.at, original_at: preview.original_at, original_status: preview.original_status, previous_caption:p.caption, previous_heading:p.youtube_heading, zone}});
           if (stack.at(-1) !== sh) return;
           toast(t("slot_result", {time: showTime(updated.scheduled_at)}));
           closeSheet();
@@ -2278,7 +2490,19 @@ document.addEventListener("click", async (e) => {
   const ac = e.target.closest("[data-account]"); if (ac) { await loadBase(); return accountSheet(+ac.dataset.account); }
   const pr = e.target.closest("[data-preset]"); if (pr) return presetSheet(+pr.dataset.preset);
   const ins = e.target.closest("[data-ins]"); if (ins) { const ta = ins.closest(".field").querySelector("textarea"); const p = ta.selectionStart ?? ta.value.length; ta.value = ta.value.slice(0, p) + ins.dataset.ins + ta.value.slice(p); ta.focus(); return; }
-  const ir = e.target.closest("[data-item-retry]"); if (ir) { try { await api(`/api/app/items/${ir.dataset.itemRetry}`, {body: {action: "retry"}}); toast(t("saved")); viewQueue(); } catch (err) { fail(err); } return; }
+  const itemButton = e.target.closest("[data-item-action]");
+  if (itemButton) {
+    const action = itemButton.dataset.itemAction;
+    if (action === "skip" && !confirm(t("skip_source"))) return;
+    const row = itemButton.closest("[data-source]");
+    row.inert = true;
+    try {
+      await api(`/api/app/items/${row.dataset.source}`, {body:{action}});
+      toast(t(action === "skip" ? "skipped_toast" : "saved"));
+      if (S.tab === "queue") viewQueue();
+    } catch (err) { fail(err); } finally { row.inert = false; }
+    return;
+  }
   const ep = e.target.closest("[data-edit-profile]"); if (ep) { e.stopPropagation(); return profileEditSheet(+ep.dataset.editProfile); }
   const pp = e.target.closest("[data-pick-profile]"); if (pp) return setProfile(+pp.dataset.pickProfile);
   const dp = e.target.closest("[data-del-profile]"); if (dp) { if (!confirm(t("sure"))) return; try { await api(`/api/app/profiles/${dp.dataset.delProfile}`, {method: "DELETE"}); closeSheet(); closeSheet(); if (S.profile === +dp.dataset.delProfile) S.profile = 0; await loadProfiles(); profilesSheet(); } catch (err) { fail(err); } return; }
@@ -2296,7 +2520,7 @@ document.addEventListener("click", async (e) => {
       case "add-win": a.insertAdjacentHTML("beforebegin", winRow("18:00-22:00")); return;
       case "del-win": a.closest(".win").remove(); return;
       case "poll": { busy(a, true); const r = await api(`/api/app/channels/${id}/poll`, {body: {}}); busy(a, false); if (r.error) toast(r.error, true); else toast(r.added ? t("added_items", {n: r.added}) : t("no_new")); return; }
-      case "add-url": { const url = prompt("https://"); if (!url) return; await api(`/api/app/channels/${id}/url`, {body: {url}}); toast(t("saved")); return; }
+      case "add-url": return linkSheet(id);
       case "del-channel": if (!confirm(t("sure"))) return; await api(`/api/app/channels/${id}`, {method: "DELETE"}); toast(t("deleted")); closeSheet(); return viewChannels();
       case "del-account": if (!confirm(t("sure"))) return; await api(`/api/app/accounts/${id}`, {method: "DELETE"}); toast(t("deleted")); closeSheet(); return viewAccounts();
       case "del-preset": if (!confirm(t("sure"))) return; await api(`/api/app/presets/${id}`, {method: "DELETE"}); toast(t("deleted")); closeSheet(); closeSheet(); return presetsSheet();
@@ -2308,7 +2532,7 @@ document.addEventListener("click", async (e) => {
       case "resume-acc": { if (S.accounts.find(x => x.id === id)?.hold_reason === "review" && !confirm(t("resume_confirm"))) return; await api(`/api/app/accounts/${id}/resume`, {body: {}}); toast(t("saved")); closeSheet(); S.accounts = await api("/api/app/accounts"); viewAccounts(); return accountSheet(id); }
       case "stats": return statsSheet();
       case "stats-refresh": { busy(a, true); const r = await api("/api/app/stats/refresh", {body: {}}); busy(a, false); toast(String(r.updated)); closeSheet(); return statsSheet(); }
-      case "approve-all": { busy(a, true); const r = await api(`/api/app/approve-all?channel=${queueFilter.channel}`, {body: {}}); toast(t("approved_toast") + " · " + r.approved); S.home = null; return viewQueue(); }
+      case "approve-all": { if (!confirm(t("approve_scope"))) return; busy(a, true); const r = await api(`/api/app/approve-all?channel=${queueFilter.channel}`, {body: {}}); toast(t("approved_toast") + " · " + r.approved); S.home = null; return viewQueue(); }
       case "calendar-open":
         queueFilter.returnTab = S.qtab;
         S.qtab = "calendar";

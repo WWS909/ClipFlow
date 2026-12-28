@@ -42,6 +42,27 @@ gets its own topic in a group with Publish / Caption / Skip buttons.
   or your domain, or an existing Caddy/nginx.
 - **Updates from GitHub** with a button, a backup and a rollback; yt-dlp updates weekly.
 
+## Import a batch of videos
+
+1. Open **Channels → Import videos**. Choose a channel with a destination and paste up to 30 links to your own YouTube, Shorts or TikTok videos, one per line.
+2. Select **Check links**. Review the destinations, approval mode, schedule and duplicates. Uncheck videos to exclude them. The preview checks the URL format and channel records locally. The worker checks actual availability during download.
+3. Select **Add to queue**. Open **In progress** to see processing stages, errors and the next attempt. You can skip a source before downloading starts.
+4. Search the queue and calendar using the source link, title or caption. The post card offers **Download MP4**, **Cover** and **Copy caption**. Each part has its own files. Reopen the card to refresh expired links. History remains after the files expire.
+
+You can also send the bot up to 30 links in one message. Choosing a channel queues the batch immediately using that channel's settings. The bot reports added links, repeats and invalid links. Use the arrows to page through channels. A ⚠ marks channels without destinations.
+
+Shorts, watch and youtu.be links with the same YouTube ID count as one source. TikTok short links only expose a share code before download. The preview can match identical codes. Processing also checks for identical files.
+
+## Destinations and approval
+
+- Approval buttons on a post card apply to the displayed account. Save caption changes first. Reopen a post if another editor changed the text.
+- **Approve all** covers all pages within the selected profile and channel. The Telegram topic button approves ordinary destinations for that clip. TikTok Direct Post always requires individual confirmation.
+- When adding a destination in the Mini App, enable **Include videos from the last 3 days** to include recent renders with files still available. It starts off and resets whenever the selection changes.
+- Removing a destination skips its pending approvals and scheduled uploads. Uploads in progress may finish. History and unresolved deliveries are retained.
+- If no slot fits the 60-day scheduling horizon, the clip waits for approval. Check the publication windows, daily limits and existing queue.
+
+On PostgreSQL, 0.5.0 automatically widens Telegram IDs for profiles, team members and approval chats. Back up large databases and choose a quiet period for the upgrade because type changes can temporarily lock tables. Existing SQLite databases require no type changes.
+
 ## Publishing calendar
 
 <p>

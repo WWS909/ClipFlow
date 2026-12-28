@@ -14,17 +14,17 @@ from __future__ import annotations
 
 import hashlib
 import re
+import secrets
 import shutil
-import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session, aliased
 
-from . import core, direct, montage, scheduler, sources, tg
+from . import core, direct, montage, scheduler, sources, tg, video_links
 from .config import settings as env
-from .models import Account, Asset, Channel, ChannelCheck, Clip, Item, Post, Preset, now
+from .models import Account, Asset, Channel, ChannelCheck, ChannelTarget, Clip, Item, Post, Preset, now
 
 PLATFORM_LIMITS = {"tiktok": 2200, "youtube": 5000}
 TIKTOK_RECHECK_INTERVAL = 5 * 60
@@ -99,16 +99,18 @@ def poll_channel(db: Session, ch: Channel) -> int:
         ch.poll_error = msg
         db.commit()
         return 0
+    # Avoid a per-video lookup. The unique index also covers simultaneous
+    # manual imports, worker polls and "Check now" requests.
+    known = set(db.scalars(select(Item.source_vid).where(
+        Item.channel_id == ch.id, Item.source_vid.in_([f.vid for f in found])))) if found else set()
     added = 0
     for f in found:
-        exists = db.scalar(select(Item.id).where(Item.channel_id == ch.id, Item.source_vid == f.vid))
-        if exists:
+        if f.vid in known or (ch.max_duration and f.duration and f.duration > ch.max_duration):
             continue
-        if ch.max_duration and f.duration and f.duration > ch.max_duration:
-            continue
-        db.add(Item(channel_id=ch.id, source_vid=f.vid, url=f.url, title=f.title,
-                    description=f.description, published_at=f.published_at, duration=f.duration))
-        added += 1
+        known.add(f.vid)
+        added += video_links.insert_once(db, ch.id, f.vid, f.url, title=f.title[:500],
+                                         description=f.description, published_at=f.published_at,
+                                         duration=f.duration)
     db.commit()
     if added:
         core.event(db, f"«{ch.name}»: new videos — {added}", "info", ch.id)
@@ -129,27 +131,41 @@ def poll_due(db: Session) -> int:
 
 
 def add_manual(db: Session, ch: Channel, file: Path, title: str = "", description: str = "") -> Item:
-    vid = f"m{int(time.time() * 1000)}"
+    # Two uploads in one millisecond must never overwrite each other's source.
+    # Keep the numeric manual-ID format recognized by already_on().
+    vid = f"m{secrets.randbits(96):029d}"
     dest = core.media_dir("raw", str(ch.id)) / f"{vid}{file.suffix or '.mp4'}"
     shutil.move(str(file), dest)
-    item = Item(channel_id=ch.id, source_vid=vid, title=title or file.stem, description=description,
+    item = Item(channel_id=ch.id, source_vid=vid, title=(title or file.stem)[:500], description=description,
                 published_at=now(), raw_path=str(dest), url="")
     db.add(item)
-    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        # A lost commit response may still have inserted the item.
+        if db.scalar(select(Item.id).where(Item.source_vid == vid, Item.raw_path == str(dest))) is None:
+            dest.unlink(missing_ok=True)
+        raise
     core.event(db, f"«{ch.name}»: video added by hand — {item.title[:80]}", "info", ch.id)
     return item
 
 
 def add_url(db: Session, ch: Channel, url: str) -> Item:
-    m = re.search(r"(?:v=|/shorts/|youtu\.be/|/video/)([\w-]+)", url)
-    vid = m.group(1) if m else re.sub(r"\W+", "", url)[-40:]
-    existing = db.scalar(select(Item).where(Item.channel_id == ch.id, Item.source_vid == vid))
-    if existing:
-        return existing
-    item = Item(channel_id=ch.id, source_vid=vid, url=url, published_at=now())
-    db.add(item)
+    link = video_links.parse(url)
+    if link:
+        vid, url = link.vid, link.url
+    else:
+        # Keep the original single-URL endpoint compatible with other providers.
+        vid = "url_" + hashlib.sha256(url.encode()).hexdigest()
+        legacy = re.sub(r"\W+", "", url)[-40:]
+        previous = db.scalar(select(Item).where(Item.channel_id == ch.id, Item.url == url,
+                                                 Item.source_vid == legacy))
+        if previous:
+            return previous
+    video_links.insert_once(db, ch.id, vid, url, published_at=now())
     db.commit()
-    return item
+    return db.scalars(select(Item).where(Item.channel_id == ch.id, Item.source_vid == vid)).one()
 
 
 # ------------------------------------------------------------------ process
@@ -180,24 +196,35 @@ def _tts(cfg: dict):
 
 
 def process_item(db: Session, item: Item) -> list[Clip]:
-    ch = db.get(Channel, item.channel_id)
-    if ch is None:
-        item.status = "skipped"
-        db.commit()
-        return []
-    item.status = "downloading"
-    item.attempts += 1
+    # next_item() is only a suggestion. The user may already have skipped it,
+    # paused the channel, or another worker may have picked it up.
+    item_id = item.id
+    claimed = db.execute(update(Item).where(
+        Item.id == item_id, Item.status == "new", Item.retry_at <= now(),
+        Item.channel_id.in_(select(Channel.id).where(Channel.enabled.is_(True))),
+        ~select(core.Setting.key).where(core.Setting.key == "paused", core.Setting.value == "1").exists(),
+    ).values(status="downloading", attempts=Item.attempts + 1, retry_at=0))
     db.commit()
-    work = core.media_dir("work", str(item.id))
+    if claimed.rowcount != 1:
+        return []
+    work = None
+    staged = []
     try:
-        if not item.raw_path or not Path(item.raw_path).exists():
+        db.refresh(item)
+        ch = db.get(Channel, item.channel_id, populate_existing=True)
+        work = core.media_dir("work", str(item_id))
+        if not item.raw_path or not Path(item.raw_path).is_file():
+            if not item.url:
+                raise montage.MontageError("Original file missing. Upload the video again.")
             path, info = sources.download(item.url, core.media_dir("raw", str(ch.id)),
                                           core.safe_name(item.source_vid))
             item.raw_path = str(path)
-            item.title = item.title or info.get("title") or ""
+            item.title = (item.title or info.get("title") or "")[:500]
             item.description = item.description or info.get("description") or ""
             item.duration = float(info.get("duration") or item.duration or 0)
             db.commit()
+        if not item.duration:
+            item.duration = montage.probe(item.raw_path).duration
         if ch.max_duration and item.duration and item.duration > ch.max_duration:
             item.status = "skipped"
             item.error = f"longer than {ch.max_duration}s"
@@ -209,18 +236,23 @@ def process_item(db: Session, item: Item) -> list[Clip]:
         db.commit()
         preset = db.get(Preset, ch.preset_id) if ch.preset_id else None
         cfg = montage.merged(preset.settings if preset else {})
-        if cfg["subtitles"].get("enabled") and _transcriber(cfg) is None:
+        transcriber = _transcriber(cfg)
+        if cfg["subtitles"].get("enabled") and transcriber is None:
             core.event(db, f"«{ch.name}»: subtitles are on but faster-whisper is not installed",
                        "warn", ch.id)
         outs = montage.render(Path(item.raw_path), work, cfg, title=item.title,
                               assets=assets_map(db), seed=item.id,
-                              transcriber=_transcriber(cfg), tts=_tts(cfg))
+                              transcriber=transcriber, tts=_tts(cfg))
+        if not outs:
+            raise montage.MontageError("No clips were produced")
         clip_dir = core.media_dir("clips", str(item.id))
         clips = []
         for o in outs:
             dest = clip_dir / f"part{o.part}.mp4"
+            thumb_path = clip_dir / f"part{o.part}.jpg"
+            staged.extend((dest, thumb_path))
             shutil.move(str(o.path), dest)
-            thumb = montage.thumbnail(dest, clip_dir / f"part{o.part}.jpg", 1.0)
+            thumb = montage.thumbnail(dest, thumb_path, 1.0)
             clip = Clip(item_id=item.id, part=o.part, parts=o.parts, path=str(dest),
                         thumb=str(thumb), duration=o.duration, size=dest.stat().st_size,
                         banner_asset=o.banner_asset)
@@ -228,13 +260,27 @@ def process_item(db: Session, item: Item) -> list[Clip]:
             clips.append(clip)
         item.status = "done"
         item.error = ""
+        db.flush()
+        # Rendering can take minutes. Use the destinations and approval rules
+        # currently selected in the Mini App, not a snapshot from before ffmpeg.
+        db.refresh(ch)
+        posts, events = _stage_posts(db, ch, item, clips)
         db.commit()
-        shutil.rmtree(work, ignore_errors=True)
     except Exception as e:  # noqa: BLE001 — whatever breaks, the item must not hang
         if not isinstance(e, (sources.SourceError, montage.MontageError, OSError)):
-            core.log.exception("processing item %s", item.id)
-        shutil.rmtree(work, ignore_errors=True)
+            core.log.exception("processing item %s", item_id)
         db.rollback()
+        item = db.get(Item, item_id, populate_existing=True)
+        if item is not None and item.status not in ("downloading", "processing"):
+            return []  # another transaction already finished or cancelled this item
+        for path in staged:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                core.log.warning("Could not remove incomplete output %s", path)
+        if item is None:  # the channel was deleted during rendering
+            return []
+        ch = db.get(Channel, item.channel_id)
         item.error = (str(e) or e.__class__.__name__)[:1000]
         if item.attempts >= 3 or isinstance(e, montage.MontageError):
             item.status = "failed"
@@ -250,40 +296,68 @@ def process_item(db: Session, item: Item) -> list[Clip]:
             item.retry_at = now() + 600 * item.attempts
         db.commit()
         return []
-    make_posts(db, ch, item, clips)
+    finally:
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
+    _notify_posts(db, ch, posts, events)
     return clips
 
 
 def make_posts(db: Session, ch: Channel, item: Item, clips: list[Clip]) -> list[Post]:
-    accounts = [a for a in ch.targets]
+    posts, events = _stage_posts(db, ch, item, clips)
+    db.commit()
+    _notify_posts(db, ch, posts, events)
+    return posts
+
+
+def _stage_posts(db: Session, ch: Channel, item: Item,
+                 clips: list[Clip], target_ids: set[int] | None = None) -> tuple[list[Post], list[tuple[str, str]]]:
+    """Stage every part, destination and slot in one transaction.
+
+    A scheduled row with no slot is immediately publishable. Never commit it
+    before assigning its time, even indirectly through a log or Telegram call.
+    """
+    accounts = [a for a in ch.targets if target_ids is None or a.id in target_ids]
     if not accounts:
-        core.event(db, f"«{ch.name}»: no accounts to publish to — add one in the channel", "warn", ch.id)
-        return []
+        return [], [(f"«{ch.name}»: no accounts to publish to — add one in the channel", "warn")]
     posts = []
+    events = []
     for clip in clips:
         for acc in accounts:
             if db.scalar(select(Post.id).where(Post.clip_id == clip.id, Post.account_id == acc.id).limit(1)):
                 continue                                  # this clip is already on its way there
             if already_on(db, acc.id, item.source_vid, clip.part, item.id, item.source_sha256):
-                core.event(db, f"«{ch.name}»: {item.title[:60] or item.source_vid} is already on "
-                               f"{_account_label(acc)} — not repeated", "info", ch.id)
+                events.append((f"«{ch.name}»: {item.title[:60] or item.source_vid} is already on "
+                               f"{_account_label(acc)} — not repeated", "info"))
                 continue
             caption, heading = post_caption(ch, item, clip, acc.platform)
             post = Post(clip_id=clip.id, channel_id=ch.id, account_id=acc.id, caption=caption,
                         youtube_heading=heading,
                         status="approval" if ch.approval or direct.enabled(acc) else "scheduled")
             db.add(post)
+            db.flush()
+            if post.status == "scheduled":
+                post.scheduled_at = next_post_slot(db, post, ch)
+                if not post.scheduled_at:
+                    # Keep the finished clip when the whole scheduling horizon
+                    # is full. A zero timestamp must never cause an instant send.
+                    post.status = "approval"
+                    post.error = "No free publication slot. Check the schedule and approve again."
+                    events.append((f"«{ch.name}»: #{post.id} — {post.error}", "warn"))
+                db.flush()  # include this time in the next part's slot search
             posts.append(post)
-        db.commit()
-        fresh = [p for p in posts if p.clip_id == clip.id]
-        if not fresh:
-            continue
-        if any(p.status == "approval" for p in fresh):
+    return posts, events
+
+
+def _notify_posts(db: Session, ch: Channel, posts: list[Post], events: list[tuple[str, str]]) -> None:
+    for text, level in events:
+        core.event(db, text, level, ch.id)
+    for clip in dict.fromkeys(p.clip for p in posts if p.status == "approval"):
+        try:
             ask_approval(db, ch, clip)
-        for p in fresh:
-            if p.status == "scheduled":
-                schedule_post(db, p, ch)
-    return posts
+        except Exception:  # noqa: BLE001 — delivery errors must not re-render the item
+            db.rollback()
+            core.log.exception("sending approval to Telegram")
 
 
 def post_caption(ch: Channel, item: Item, clip: Clip, platform: str) -> tuple[str, str]:
@@ -301,31 +375,39 @@ def post_caption(ch: Channel, item: Item, clip: Clip, platform: str) -> tuple[st
     return build_caption(description or ch.caption_template, **values), heading
 
 
-def backfill_posts(db: Session, ch: Channel, days: int = 3) -> int:
+def backfill_posts(db: Session, ch: Channel, days: int = 3, *,
+                   target_ids: set[int] | None = None) -> int:
     """Accounts added to a channel later also get its videos of the last days."""
     made = 0
     items = db.scalars(select(Item).where(Item.channel_id == ch.id, Item.status == "done",
-                                          Item.created_at >= now() - days * 86400)).all()
+                                          Item.created_at >= now() - days * 86400).order_by(Item.created_at, Item.id)).all()
     for item in items:
         clips = [c for c in item.clips if Path(c.path).exists()]
         if clips:
-            made += len(make_posts(db, ch, item, clips))
+            posts, events = _stage_posts(db, ch, item, clips, target_ids)
+            db.commit()
+            _notify_posts(db, ch, posts, events)
+            made += len(posts)
     return made
 
 
 def already_on(db: Session, account_id: int, source_vid: str, part: int, item_id: int,
                digest: str = "", *, sending: bool = False) -> bool:
     """The source or exact file is already booked or delivered to this account."""
-    matches = []
+    # When sending, the candidate is still scheduled and cannot match the
+    # delivered states. This also catches duplicate posts of one item left
+    # by an interrupted backfill, even on older rows without a file digest.
+    matches = [Item.id == item_id] if sending else []
     if source_vid and not re.fullmatch(r"m\d{12,}", source_vid):
         matches.append(Item.source_vid == source_vid)
     if digest:
         matches.append(Item.source_sha256 == digest)
     if not matches:
         return False
+    source = or_(*matches) if sending else and_(Item.id != item_id, or_(*matches))
     states = ("publishing", *SENT_STATUSES) if sending else ("approval", "scheduled", "publishing", *SENT_STATUSES)
     return db.scalar(select(Post.id).join(Clip, Post.clip_id == Clip.id).join(Item, Clip.item_id == Item.id).where(
-        Post.account_id == account_id, or_(*matches), Item.id != item_id,
+        Post.account_id == account_id, source,
         Clip.part == part, or_(
             Post.status.in_(states),
             and_(Post.status.in_(("failed", "skipped")),
@@ -350,32 +432,49 @@ def account_schedule(ch: Channel | None, acc: Account | None) -> dict:
     return sched
 
 
+def _has_target(post: Post):
+    return select(ChannelTarget.account_id).where(
+        ChannelTarget.channel_id == post.channel_id, ChannelTarget.account_id == post.account_id,
+    ).exists()
+
+
 def schedule_post(db: Session, post: Post, ch: Channel | None = None, at: int = 0, *,
                   restart: bool = False, checked: bool = False,
                   choices: dict | None = None, caption: str = "") -> int:
     if post.status not in ("approval", "scheduled", "failed"):
+        return 0
+    if checking_tiktok(post) or (post_needs_review(post) and not checked):
         return 0
     if direct.enabled(post.account) and choices is None and (
             post.status != "scheduled" or not direct.approved(post)):
         return 0
     expected_status, expected_time = post.status, post.scheduled_at
     slot = at or next_post_slot(db, post, ch)
+    if not slot:
+        return 0
     values = {"scheduled_at": slot, "status": "scheduled"}
     if restart:
         values["attempts"] = 0
-    if checked:
+    if checked or post.status == "approval":
         values.update(needs_review=False, error="")
     if choices is not None:
         values.update(direct_options=choices, caption=caption)
+    # Channel edits keep failures for review. Check their destination in the
+    # same write as a manual retry, even if slot selection took a while.
+    retry_allowed = _has_target(post) if expected_status == "failed" else True
     changed = db.execute(update(Post).where(
-        Post.id == post.id, Post.status == expected_status, Post.scheduled_at == expected_time,
-        Post.caption == post.caption, Post.needs_review == post.needs_review,
+        retry_allowed, Post.id == post.id, Post.status == expected_status, Post.scheduled_at == expected_time,
+        Post.caption == post.caption, Post.youtube_heading == post.youtube_heading,
+        Post.needs_review == post.needs_review,
+        Post.error == post.error, Post.tiktok_publish_id == post.tiktok_publish_id,
+        Post.tiktok_check_until == post.tiktok_check_until,
     ).values(**values))
     db.commit()
     return slot if changed.rowcount == 1 else 0
 
 
-def next_post_slot(db: Session, post: Post, ch: Channel | None = None, not_before: int = 0) -> int:
+def next_post_slot(db: Session, post: Post, ch: Channel | None = None, not_before: int = 0, *,
+                   retry_at: int = 0) -> int:
     from . import safety
 
     ch = ch or db.get(Channel, post.channel_id)
@@ -388,7 +487,7 @@ def next_post_slot(db: Session, post: Post, ch: Channel | None = None, not_befor
     taken.extend(db.scalars(select(ChannelCheck.sent_at).where(
         ChannelCheck.account_id == post.account_id, ChannelCheck.sent_at > cutoff)))
     clip = post.clip
-    after = max(ts + 60, not_before, post.account.cooldown_until if post.account else 0)
+    after = max(ts + 60, not_before, retry_at, post.account.cooldown_until if post.account else 0)
     if clip:
         others = db.scalars(booked_q.join(Clip).where(Clip.item_id == clip.item_id)).all()
         earlier = [p.published_at or p.scheduled_at for p in others if p.clip.part < clip.part]
@@ -401,7 +500,7 @@ def next_post_slot(db: Session, post: Post, ch: Channel | None = None, not_befor
         sched["jitter"] = 0
     slot = scheduler.next_slot(sched, taken, after, core.tz(db), seed=post.id,
                                others=safety.neighbours(db, post.account) if post.account else [],
-                               others_gap=safety.SAME_ADDRESS_GAP, strict=bool(not_before),
+                               others_gap=safety.SAME_ADDRESS_GAP, strict=True,
                                rolling_cap=rolling_cap(post.account))
     if not_before and clip and any(p.clip.part > clip.part and p.scheduled_at <= slot for p in others):
         return 0
@@ -493,8 +592,18 @@ def ask_direct(db: Session, ch: Channel, post: Post) -> None:
         db.commit()
 
 
-def approve_clip(db: Session, clip_id: int, at_once: bool = False) -> list[Post]:
-    posts = db.scalars(select(Post).where(Post.clip_id == clip_id, Post.status == "approval")).all()
+def awaiting_approval(db: Session, clip_id: int) -> bool:
+    """Telegram shares a single approval prompt across ordinary destinations."""
+    return any(not direct.enabled(p.account) for p in db.scalars(
+        select(Post).where(Post.clip_id == clip_id, Post.status == "approval")))
+
+
+def approve_clip(db: Session, clip_id: int, at_once: bool = False, *,
+                 allowed_profiles: list[int] | None = None) -> list[Post]:
+    q = select(Post).where(Post.clip_id == clip_id, Post.status == "approval")
+    if allowed_profiles is not None:
+        q = q.where(Post.account_id.in_(select(Account.id).where(Account.profile_id.in_(allowed_profiles))))
+    posts = db.scalars(q.order_by(Post.id)).all()
     posts = [p for p in posts if schedule_post(db, p, at=now() if at_once else 0)]
     if posts:
         core.event(db, f"Clip #{clip_id} approved" + (" — now" if at_once else ""), "info",
@@ -506,7 +615,7 @@ def skip_clip(db: Session, clip_id: int) -> int:
     ids = [p.id for p in db.scalars(select(Post).where(Post.clip_id == clip_id))
            if not direct.enabled(p.account)]
     changed = db.execute(update(Post).where(
-        Post.id.in_(ids), Post.status.in_(("approval", "scheduled"))
+        Post.id.in_(ids), Post.status == "approval"
     ).values(status="skipped"))
     db.commit()
     return changed.rowcount
@@ -516,10 +625,15 @@ def set_caption(db: Session, clip_id: int, caption: str) -> int:
     posts = db.scalars(select(Post).where(Post.clip_id == clip_id,
                                           Post.status.in_(("approval", "scheduled", "failed")))).all()
     posts = [p for p in posts if not direct.enabled(p.account)]
+    changed = 0
     for p in posts:
-        p.caption = caption[:PLATFORM_LIMITS.get(p.account.platform if p.account else "tiktok", 2200)]
+        limit = PLATFORM_LIMITS.get(p.account.platform if p.account else "tiktok", 2200)
+        result = db.execute(update(Post).where(
+            Post.id == p.id, Post.status == p.status, Post.caption == p.caption,
+        ).values(caption=caption[:limit]))
+        changed += result.rowcount
     db.commit()
-    return len(posts)
+    return changed
 
 
 # ------------------------------------------------------------------ publish
@@ -536,10 +650,35 @@ def waiting_for_part():
             .correlate(Post).exists())
 
 
+def _book_retry(db: Session, post: Post, ch: Channel, earliest: int) -> bool:
+    """Backoff is a lower bound. Reserve a real slot in the channel's windows.
+
+    Unlike a manual move, a retry may need to push beyond later parts' original
+    times. waiting_for_part() keeps those parts on hold until this one is sent.
+    """
+    # The channel may have dropped this account while the upload was active.
+    if not db.scalar(select(_has_target(post))):
+        post.status = "failed"
+        post.error = f"Destination removed from the channel. {post.error}"[:1000]
+        return False
+    slot = next_post_slot(db, post, ch, retry_at=earliest)
+    if not slot:
+        post.status = "failed"
+        post.error = f"No free retry slot. Check the schedule. {post.error}"[:1000]
+        return False
+    post.status = "scheduled"
+    post.scheduled_at = slot
+    return True
+
+
+def _delivery_target(acc: Account) -> tuple:
+    return (acc.platform, acc.method, direct.enabled(acc), (acc.api or {}).get("open_id"))
+
+
 def publish_post(db: Session, post: Post) -> bool:
     from . import browser, safety, uploaders
-    db.refresh(post)
-    if post.status != "scheduled" or post.scheduled_at > now():
+    post = db.get(Post, post.id, populate_existing=True)
+    if post is None or post.status != "scheduled" or post.scheduled_at > now():
         return False
     acc = db.get(Account, post.account_id)
     ch = db.get(Channel, post.channel_id, populate_existing=True)
@@ -547,55 +686,92 @@ def publish_post(db: Session, post: Post) -> bool:
     lang = core.lang(db)
     if ch is None or not ch.enabled:
         return False
-    if acc is None or clip is None or not Path(clip.path).exists():
-        post.status = "failed"
-        post.error = "the file or the account is gone"
+    unchanged = (
+        Post.id == post.id, Post.status == "scheduled", Post.scheduled_at == post.scheduled_at,
+        Post.caption == post.caption, Post.youtube_heading == post.youtube_heading,
+        Post.needs_review == post.needs_review,
+    )
+    if post_needs_review(post) or (post.tiktok_publish_id and post.tiktok_check_at
+                                  and post.tiktok_check_until > now()):
+        db.execute(update(Post).where(*unchanged).values(status="failed", needs_review=True))
+        db.commit()
+        return False
+    if not any(a.id == post.account_id for a in ch.targets):
+        db.execute(update(Post).where(*unchanged, ~_has_target(post)).values(
+            status="skipped", error="Destination removed from the channel"))
+        db.commit()
+        return False
+    if acc is None or clip is None or not Path(clip.path).is_file():
+        db.execute(update(Post).where(*unchanged).values(status="failed", error="The file or account is missing"))
         db.commit()
         return False
     db.refresh(acc)
     if (acc.paused or acc.status in UNAVAILABLE_ACCOUNTS or safety.cooling(acc)
             or browser.login_in_progress(acc.id)):
         return False
+    destination = _delivery_target(acc)
     if direct.enabled(acc) and not direct.approved(post):
-        changed = db.execute(update(Post).where(
-            Post.id == post.id, Post.status == "scheduled", Post.scheduled_at == post.scheduled_at
-        ).values(status="approval", scheduled_at=0, direct_options={}))
+        changed = db.execute(update(Post).where(*unchanged).values(status="approval", scheduled_at=0,
+                                                                   direct_options={}))
         db.commit()
         if changed.rowcount and ch:
             ask_direct(db, ch, post)
         return False
     if post.direct_options and not direct.enabled(acc):
-        db.execute(update(Post).where(
-            Post.id == post.id, Post.status == "scheduled", Post.scheduled_at == post.scheduled_at
-        ).values(status="failed", needs_review=True, direct_options={},
-                 error="TikTok delivery method changed. Review the destination."))
+        db.execute(update(Post).where(*unchanged).values(
+            status="failed", needs_review=True, direct_options={},
+            error="TikTok delivery method changed. Review the destination."))
         db.commit()
         return False
     item = clip.item
     if already_on(db, acc.id, item.source_vid, clip.part, item.id, item.source_sha256, sending=True):
-        changed = db.execute(update(Post).where(
-            Post.id == post.id, Post.status == "scheduled", Post.scheduled_at == post.scheduled_at
-        ).values(status="skipped", error="Duplicate source or identical file on this account"))
+        changed = db.execute(update(Post).where(*unchanged).values(
+            status="skipped", error="Duplicate source or identical file on this account"))
         db.commit()
         if changed.rowcount:
             core.event(db, f"{_account_label(acc)}: duplicate #{post.id} skipped", "warn", ch.id, post.id)
         return False
     if defer_for_posting_limits(db, post, ch, acc):
         return False
+    # Recheck the queue controls at the moment we reserve the upload, including
+    # pauses that arrived while the worker was evaluating other account limits.
+    ts = now()
     claimed = db.execute(update(Post).where(
-        Post.id == post.id, Post.status == "scheduled", Post.scheduled_at <= now(),
-        Post.caption == post.caption, ~waiting_for_part(),
+        *unchanged, Post.scheduled_at <= ts, ~waiting_for_part(), _has_target(post),
+        Post.account_id.in_(select(Account.id).where(
+            Account.id == acc.id, Account.platform == acc.platform, Account.method == acc.method,
+            Account.paused.is_(False), Account.cooldown_until <= ts, Account.status.not_in(UNAVAILABLE_ACCOUNTS))),
+        Post.channel_id.in_(select(Channel.id).where(Channel.id == ch.id, Channel.enabled.is_(True))),
+        ~select(core.Setting.key).where(core.Setting.key == "paused", core.Setting.value == "1").exists(),
     ).values(status="publishing", attempts=Post.attempts + 1, tiktok_publish_id="",
              tiktok_check_at=0, tiktok_check_until=0, tiktok_sent_at=0, tiktok_checked_at=0))
     db.commit()
     if claimed.rowcount != 1:
         return False
-    db.refresh(post)
-    shot = core.debug_dir() / f"post{post.id}_{post.attempts}.png"
+    post = db.get(Post, post.id, populate_existing=True)
+    if post is None or post.status != "publishing":
+        return False
+    acc = post.account
+    # An inbox account can become Direct Post without changing the "api"
+    # method. Never use consent evaluated for the old destination.
+    if _delivery_target(acc) != destination or (direct.enabled(acc) and not direct.approved(post)):
+        post.status = "approval"
+        post.scheduled_at = 0
+        post.attempts = max(0, post.attempts - 1)
+        post.direct_options = {}
+        post.error = "The destination changed. Review this video again."
+        db.commit()
+        _notify_posts(db, ch, [post], [])
+        return False
+    try:
+        shot = core.debug_dir() / f"post{post.id}_{post.attempts}.png"
+    except OSError:
+        # A missing screenshot folder should not strand an upload in "publishing".
+        shot = None
     title, caption = (youtube_title(post.caption) if acc.platform == "youtube" else ("", post.caption))
     if acc.platform == "youtube" and post.youtube_heading:
         title = post.youtube_heading
-    options = dict(ch.options if ch else {})
+    options = dict(ch.options or {})
     options.update(acc.options or {})
     if direct.enabled(acc):
         options.update(post.direct_options)
@@ -623,10 +799,13 @@ def publish_post(db: Session, post: Post) -> bool:
             raise uploaders.UploadError(f"{type(e).__name__}: upload interrupted. Check before retrying.",
                                         uncertain=True) from e
     except uploaders.SessionExpired as e:
-        post.status = "scheduled"
-        post.scheduled_at = now() + 1800
-        post.attempts = max(0, post.attempts - 1)
         post.error = str(e)
+        if post.tiktok_publish_id:
+            post.status = "failed"
+            post.needs_review = True
+        else:
+            post.attempts = max(0, post.attempts - 1)
+            _book_retry(db, post, ch, now() + 1800)
         if acc.status != "expired":
             acc.status, acc.status_note = "expired", str(e)[:300]
             core.event(db, f"{_account_label(acc)}: sign-in expired", "error", post.channel_id, post.id)
@@ -652,11 +831,11 @@ def publish_post(db: Session, post: Post) -> bool:
             post.tiktok_check_until = max(post.tiktok_check_until, acc.cooldown_until + TIKTOK_RECHECK_WINDOW)
         if cooled and e.retry and (safety.COOL_WORDS.search(post.error) or acc.paused):
             post.attempts = max(0, post.attempts - 1)
+        earliest = max(now() + max(900 * post.attempts, e.retry_after),
+                       acc.cooldown_until + 600 if cooled else 0)
         if (e.retry and acc.hold_reason != "review" and post.attempts < max_attempts
-                and not (safety.locked(acc) and (acc.options or {}).get("rests", 0) >= max_attempts)):
-            post.status = "scheduled"
-            post.scheduled_at = max(now() + 900 * post.attempts,
-                                    acc.cooldown_until + 600 if cooled else 0)
+                and not (safety.locked(acc) and (acc.options or {}).get("rests", 0) >= max_attempts)
+                and _book_retry(db, post, ch, earliest)):
             core.event(db, f"{_account_label(acc)}: try {post.attempts} failed — {post.error[:200]}",
                        "warn", post.channel_id, post.id)
         else:
@@ -675,8 +854,11 @@ def publish_post(db: Session, post: Post) -> bool:
         db.commit()
         return False
     record_publication(db, post, res)
-    if shot.exists():
-        shot.unlink(missing_ok=True)
+    if shot is not None:
+        try:
+            shot.unlink(missing_ok=True)
+        except OSError:
+            core.log.warning("Could not remove screenshot for post %s", post.id)
     return True
 
 
@@ -883,6 +1065,12 @@ def recover(db: Session) -> None:
         post.status = "failed"
         post.needs_review = True
         post.error = "Publishing was interrupted. Check the platform before retrying."
+    # Older versions committed automatic posts before calculating their time.
+    # An interrupted booking must not turn into "publish now" on startup.
+    db.execute(update(Post).where(
+        Post.status == "scheduled", Post.scheduled_at == 0, Post.attempts == 0,
+        Post.needs_review.is_(False), Post.tiktok_publish_id == "",
+    ).values(status="approval", error="Scheduling was interrupted. Review and approve a new time."))
     for post in db.scalars(select(Post).where(Post.status == "published", Post.remote_url == "",
                                              Post.error == "in the TikTok inbox: publish it from the app")).all():
         post.status = "draft"
@@ -898,28 +1086,59 @@ def recover(db: Session) -> None:
 
 
 def cleanup(db: Session) -> int:
-    """Raw downloads and finished clips older than keep_days are deleted
-    (the records stay, so the history and the no-repeat check keep working)."""
+    """Keep the whole item while any part needs action, even on another account."""
     days = max(1, core.get_int(db, "keep_days", 7))
-    limit = now() - days * 86400
-    removed = 0
-    for item in db.scalars(select(Item).where(Item.created_at < limit, Item.status.in_(
-            ("done", "failed", "skipped")))).all():
-        pending = db.scalar(select(Post.id).join(Clip).where(
-            Clip.item_id == item.id, Post.status.in_(("approval", "scheduled", "publishing"))).limit(1))
-        if pending:
-            continue
-        if item.raw_path and Path(item.raw_path).exists():
-            Path(item.raw_path).unlink(missing_ok=True)
-            removed += 1
-        for clip in item.clips:
-            for p in (clip.path, clip.thumb):
-                if p and Path(p).exists():
-                    Path(p).unlink(missing_ok=True)
-                    removed += 1
-    for f in core.debug_dir().glob("*.png"):
-        if f.stat().st_mtime < limit:
-            f.unlink(missing_ok=True)
+    ts = now()
+    limit = ts - days * 86400
+    # The source may have waited weeks in the queue. Give a recent render,
+    # upload or ordinary failure the full retention window. A failure with an
+    # unknown outcome is actionable until reviewed or explicitly skipped.
+    protected = select(Clip.id).outerjoin(Post, Post.clip_id == Clip.id).where(
+        Clip.item_id == Item.id, or_(
+            Clip.created_at >= limit, Post.created_at >= limit,
+            Post.status.in_(("approval", "scheduled", "publishing")),
+            and_(Post.status == "failed", or_(
+                Post.scheduled_at >= limit, Post.needs_review.is_(True),
+                Post.error.ilike("%before retrying.%"))),
+            Post.published_at >= limit, Post.tiktok_sent_at >= limit,
+            Post.tiktok_checked_at >= limit,
+            and_(Post.status.in_(("failed", "draft")), Post.tiktok_publish_id != "",
+                 Post.tiktok_check_at > 0, Post.tiktok_check_until > ts),
+        )).correlate(Item).exists()
+    # Stream plain paths instead of loading the entire history and querying
+    # posts and clips separately for every item. Keep the history for dedupe.
+    files = select(Item.id, Item.raw_path, Clip.path, Clip.thumb).outerjoin(
+        Clip, Clip.item_id == Item.id).where(
+            Item.created_at < limit, Item.retry_at < limit,
+            Item.status.in_(("done", "failed", "skipped")), ~protected,
+        ).order_by(Item.id).execution_options(yield_per=200)
+    removed = failures = 0
+
+    def discard(path: Path, *, debug: bool = False) -> None:
+        nonlocal removed, failures
+        try:
+            if debug and path.stat().st_mtime >= limit:
+                return
+            path.unlink()
+            if not debug:
+                removed += 1
+        except FileNotFoundError:
+            pass
+        except OSError:
+            failures += 1
+
+    previous = None
+    for item_id, raw, clip, thumb in db.execute(files):
+        if item_id != previous and raw:
+            discard(Path(raw))
+        previous = item_id
+        for path in (clip, thumb):
+            if path:
+                discard(Path(path))
+    for shot in core.debug_dir().glob("*.png"):
+        discard(shot, debug=True)
+    if failures:
+        core.log.warning("Cleanup could not remove %s files. Will retry on the next run.", failures)
     return removed
 
 

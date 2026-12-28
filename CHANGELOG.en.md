@@ -1,5 +1,16 @@
 # Changes
 
+## 0.5.0 — 2026-12-28
+
+- Import up to 30 video links in the bot or Mini App. Preview duplicates and destinations before adding selected links in the app.
+- Download a finished MP4 and cover, copy the caption and approve a single destination from a post card. Search the queue and calendar by source link.
+- Match audio and video duration, encode simple presets in one pass and render only the first part for split previews.
+- Improved Shorts discovery, missing TikTok publication dates and selection of the completed download file.
+- Save clips and scheduled deliveries together. Retry within schedule limits and keep files while a delivery still needs review.
+- Choose whether new accounts receive recent clips. Removing a destination cancels waiting uploads.
+- Fixed midnight and daylight-saving windows and reduced database queries for channel and post lists.
+- Widen Telegram ID columns automatically at startup on PostgreSQL.
+
 ## 0.4.1 — 2026-12-15
 
 - Added a weekly calendar to On air, Queue and the bot’s private `/status` reply. Profile, channel, account and text filters apply to the entire week.
