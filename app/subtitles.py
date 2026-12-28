@@ -12,7 +12,9 @@ Speech to captions and text to speech — both optional.
 from __future__ import annotations
 
 import asyncio
+import math
 import threading
+from bisect import bisect_right
 from pathlib import Path
 
 _model = None
@@ -81,27 +83,38 @@ def _ass_color(hex_value: str, default: str = "FFFFFF") -> str:
     return f"&H00{value[4:6]}{value[2:4]}{value[0:2]}"
 
 
-def chunks(words: list, per: int = 3, max_gap: float = 0.8) -> list[tuple[float, float, str]]:
-    """Group words into short lines: `per` words, or fewer at a pause."""
+def chunks(words: list, per: int = 3, max_gap: float = 0.8, *,
+           breaks: tuple[float, ...] = ()) -> list[tuple[float, float, str]]:
+    """Group words into short lines, stopping at silence and part boundaries."""
     out = []
     cur: list = []
+    part = 0
     for w in words:
-        if cur and (len(cur) >= per or w[0] - cur[-1][1] > max_gap):
+        index = bisect_right(breaks, w[0])
+        if cur and (len(cur) >= per or w[0] - cur[-1][1] > max_gap or index != part):
             out.append((cur[0][0], cur[-1][1], " ".join(x[2] for x in cur)))
             cur = []
+        part = index
         cur.append(w)
     if cur:
         out.append((cur[0][0], cur[-1][1], " ".join(x[2] for x in cur)))
     # no gaps between consecutive lines shorter than the pause
     fixed = []
     for i, (a, b, text) in enumerate(out):
-        if i + 1 < len(out) and out[i + 1][0] - b < 0.3:
+        part = bisect_right(breaks, a)
+        next_cut = breaks[part] if part < len(breaks) else math.inf
+        if i + 1 < len(out) and out[i + 1][0] < next_cut and out[i + 1][0] - b < 0.3:
             b = out[i + 1][0]
+        if b >= next_cut:
+            # ASS ends are exclusive and quantized to centiseconds. Rounding
+            # up could leave this line on the first frame of the next clip.
+            b = math.floor(next_cut * 100) / 100
         fixed.append((a, b, text))
     return fixed
 
 
-def write_ass(path: Path, words: list, size: tuple[int, int], cfg: dict) -> Path:
+def write_ass(path: Path, words: list, size: tuple[int, int], cfg: dict, *,
+              breaks: tuple[float, ...] = ()) -> Path:
     w, h = size
     font_size = max(1, int(cfg.get("size") or 72) * h // 1920)
     side = max(1, w // 18)
@@ -116,7 +129,7 @@ def write_ass(path: Path, words: list, size: tuple[int, int], cfg: dict) -> Path
              "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
              style, "", "[Events]",
              "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
-    for a, b, text in chunks(words, int(cfg.get("words") or 3)):
+    for a, b, text in chunks(words, int(cfg.get("words") or 3), breaks=breaks):
         text = " ".join(text.replace("{", "(").replace("}", ")").split())
         if not text or b <= a:
             continue

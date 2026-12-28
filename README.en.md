@@ -77,6 +77,24 @@ Open **Queue → Sources**. Filter by channel or processing state, or search by 
 
 On PostgreSQL, 0.5.0 automatically widens Telegram IDs for profiles, team members and approval chats. Back up large databases and choose a quiet period for the upgrade because type changes can temporarily lock tables. Existing SQLite databases require no type changes.
 
+## Plan a series of videos
+
+<p>
+<img src="docs/screenshots/series.png" width="215" alt="Select posts and set the per-account interval">
+<img src="docs/screenshots/series-review.png" width="215" alt="Review the proposed schedule by day">
+</p>
+
+This example uses demo data and a limit of two posts per day. The first two posts are scheduled for 10 a.m. and 1 p.m. The third moves to the next morning.
+
+1. Open **Queue → Approve** or **Scheduled**. Filter by channel or account if needed. Choose **Plan a series**.
+2. Choose the earliest start within the next 90 days and the minimum interval in minutes between selected posts on the same account. If the device and schedule clocks differ, pick a time zone.
+3. Select up to 25 posts on the current page and tap **Preview times**. Review destinations, captions and previous and proposed times before saving. TikTok API Direct Posts require a separate review in each post card.
+4. Tap **Approve and schedule** or **Confirm times**, then open the calendar on the first scheduled date.
+
+The plan accounts for channel hours, limits, spacing, existing reservations and video part order. Include earlier parts if they still need approval. All selected posts must fit within 60 days of the chosen start. If the captions, destinations, files or proposed times change, review the plan again. The entire selection is saved in one transaction.
+
+**After a pause or restart**, overdue posts that missed their publication window move to a new available time. **Now** overrides channel windows and source delay for five minutes. Account limits, pauses and part order still apply. Check the platform before retrying interrupted uploads with unknown results.
+
 ## Publishing calendar
 
 <p>
@@ -141,6 +159,15 @@ Mini App. The check also works while the publishing queue is paused.
 ```bash
 pip install -r requirements.txt pytest && python -m pytest
 ```
+
+Run the PostgreSQL tests as a regular Linux user. The runner uses `initdb` and `pg_ctl` from PATH or the binaries bundled with `pgserver`. It starts a disposable cluster on 127.0.0.1, isolates database fixtures in separate schemas and removes the cluster on exit. It ignores the production database URL.
+
+```bash
+python -m pip install pgserver==0.1.4
+python tools/test_postgres.py
+```
+
+To check scheduling only, append `tests/test_series.py tests/test_delivery_consistency.py`. Media tests need FFmpeg and FFprobe. Mobile tests use Chromium or Google Chrome on PATH.
 
 ## Credits
 

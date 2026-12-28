@@ -80,3 +80,16 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def lock_schedule(db) -> None:
+    """Serialize slot selection and its write, including shared-address spacing.
+
+    Call only when saving, before reading reservations. Both locks expire at
+    transaction end. Reading a preview never takes a writer lock.
+    """
+    conn = db.connection()
+    if conn.dialect.name == "postgresql":
+        conn.exec_driver_sql("SELECT pg_advisory_xact_lock(hashtext('clipflow/schedule'))")
+    elif conn.dialect.name == "sqlite" and not conn.connection.driver_connection.in_transaction:
+        conn.exec_driver_sql("BEGIN IMMEDIATE")

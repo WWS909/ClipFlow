@@ -83,19 +83,32 @@ def job_work(db: Session) -> None:
 def job_publish(db: Session) -> None:
     if not _locks["publish"].acquire(blocking=False):
         return
+    failures = []
     try:
-        pipeline.reconcile_tiktok(db)
-        channel_checks.send_next(db)
-        if core.get(db, "paused") == "1":
-            return
-        for post in pipeline.due_posts(db):
-            CURRENT["publish"] = f"{post.id}"
-            pipeline.publish_post(db, post)
-            if core.get(db, "paused") == "1":
-                break
+        _step(db, failures, "TikTok status", pipeline.reconcile_tiktok)
+        _step(db, failures, "Draft check", channel_checks.send_next)
+        if core.get(db, "paused") != "1":
+            due = [(p.id, p) for p in pipeline.due_posts(db)]
+            for pid, post in due:
+                CURRENT["publish"] = str(pid)
+                _step(db, failures, f"Post #{pid}", pipeline.publish_post, post)
+                if core.get(db, "paused") == "1":
+                    break
+        if failures:
+            raise RuntimeError(", ".join(failures))
     finally:
         CURRENT["publish"] = ""
         _locks["publish"].release()
+
+
+def _step(db: Session, failures: list[str], label: str, fn, *args) -> None:
+    """An isolated failure stays visible to the job monitor without starving the queue."""
+    try:
+        fn(db, *args)
+    except Exception as exc:
+        db.rollback()
+        core.log.exception("Worker step %s failed", label)
+        failures.append(f"{label} ({type(exc).__name__})")
 
 
 def check_post_status(db: Session, post) -> str:
@@ -142,9 +155,14 @@ def check_account(db: Session, acc: Account) -> tuple[bool, str]:
 
 
 def job_accounts(db: Session) -> None:
-    for acc in db.scalars(select(Account).where(Account.paused.is_(False))).all():
-        if not safety.cooling(acc) and acc.status in ("ok", "error") and now() - acc.checked_at > 12 * 3600:
-            check_account(db, acc)
+    failures = []
+    due = [(a.id, a) for a in db.scalars(select(Account).where(
+        Account.paused.is_(False), Account.status.in_(("ok", "error")),
+        Account.cooldown_until <= now(), Account.checked_at < now() - 12 * 3600))]
+    for aid, acc in due:
+        _step(db, failures, f"Account #{aid}", check_account, acc)
+    if failures:
+        raise RuntimeError(", ".join(failures))
 
 
 def job_cleanup(db: Session) -> None:

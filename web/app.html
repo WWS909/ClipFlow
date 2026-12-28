@@ -230,6 +230,21 @@ a.btn { color:var(--text); text-decoration:none; }
 .exports .btn { padding:8px 4px; min-height:52px; font-size:13px; line-height:1.35; }
 .exports .tiny { display:block; text-align:left; font-weight:400; }
 #source-card [data-part] h2::first-letter { text-transform:uppercase; }
+.series-form .field input { min-width:0; width:100%; font-size:16px; }
+.series-form input[type=datetime-local] { color-scheme:dark; }
+[data-theme=light] .series-form input[type=datetime-local] { color-scheme:light; }
+.series-form .head { align-items:center; }
+.series-form .check { min-height:56px; }
+.series-form .check:has(input:checked) { background:color-mix(in srgb,var(--accent) 5%,transparent); }
+.series-form .check input:focus-visible + .box { outline:2px solid var(--accent-text); outline-offset:3px; }
+.series-form .section:first-child { margin-top:0; }
+.series-form .sub { font-size:13px; color:var(--muted); }
+.series-form [role=alert]:not(:empty) { padding:12px 0; overflow-wrap:anywhere; }
+.series-review .item { align-items:flex-start; padding:16px 12px; }
+.series-review .series-time { font:600 15px var(--mono); color:var(--accent-text); padding-top:1px; }
+.series-review details { margin-top:6px; font-size:13px; }
+.series-review summary { color:var(--muted); cursor:pointer; }
+.series-review .copy { white-space:pre-wrap; overflow-wrap:anywhere; margin-top:8px; }
 .link-url { display:block; margin-top:4px; color:var(--muted); font:12px/1.45 var(--mono); }
 .check input:focus-visible + .box { outline:2px solid var(--accent-text); outline-offset:2px; }
 .links-actions { position:sticky; bottom:0; padding:14px 0 calc(12px + var(--safe-b)); background:var(--bg); z-index:1; }
@@ -450,6 +465,21 @@ ru: {
   caption_copied: "Подпись скопирована",
   source_videos: "Видео из источников", items_failed: "Не обработались", processing_now: "В работе",
   history_title:"Исходники", history_search:"Название или ссылка", history_all:"Все исходники", history_state:"Обработка",
+  series:"Планировать серию", series_gap:"Интервал на аккаунт, мин", series_pick:"Видео на этой странице",
+  series_all:"Выбрать все", series_clear:"Снять выбор", series_preview:"Показать план", series_save:"Подтвердить план",
+  series_tip:"Выбери до 25 отправок. ClipFlow учтёт расписание канала, лимиты аккаунта и порядок частей.",
+  series_excluded:"Скрыто · {n}. Прямые публикации TikTok подтверждай отдельно. Записи без файла или с неясным результатом недоступны.",
+  series_review:"Проверь время и получателей", series_done:"В расписании · {n}",
+  series_publish:"Проверь подписи. После одобрения ролики перейдут в расписание.",
+  series_move:"Изменится время только у выбранных отправок.", series_was:"Было", series_approval:"Одобрить и запланировать",
+  series_clock:"Проверь дату и время. При переводе часов выбери минуту, которая встречается один раз.",
+  series_range:"Выбери время в будущем в пределах 90 дней.", series_zone:"Часовой пояс изменился. Открой очередь заново.",
+  series_changed:"План изменился. Проверь обновлённые данные и снова рассчитай время.",
+  series_missing:"Файл недоступен. Убери этот ролик из списка.", series_direct:"Подтверди публикацию TikTok в карточке.",
+  series_previous:"Предыдущая часть ещё не запланирована. Добавь её в серию или проверь очередь.",
+  series_following:"У следующей части уже занято более раннее время. Выбери обе части или измени начало.",
+  series_full:"Для серии нет свободного времени в ближайшие 60 дней от выбранной даты.",
+  series_gone:"Получатель или видео больше недоступны. Обнови очередь.", series_refresh:"Обновить очередь",
   history_restore:"Вернуть в очередь", history_confirm:"Вернуть видео в очередь с указанными получателями и режимом отправки?",
   history_missing:"Исходный файл удалён. Загрузи видео заново.", history_targets:"Сначала добавь получателя в настройках канала.",
   history_duration:"Длительность превышает лимит канала. Измени лимит перед повторной обработкой.",
@@ -674,6 +704,21 @@ en: {
   caption_copied: "Caption copied",
   source_videos: "Videos from sources", items_failed: "Not processed", processing_now: "In progress",
   history_title:"Sources", history_search:"Title or link", history_all:"All sources", history_state:"Processing",
+  series:"Plan a series", series_gap:"Interval per account, min", series_pick:"Videos on this page",
+  series_all:"Select all", series_clear:"Clear selection", series_preview:"Preview times", series_save:"Confirm times",
+  series_tip:"Choose up to 25 posts. The plan follows channel hours, account limits and the order of split videos.",
+  series_excluded:"Hidden · {n}. Review TikTok Direct Posts separately. Missing files and uncertain uploads cannot be selected.",
+  series_review:"Review times and destinations", series_done:"Scheduled · {n}",
+  series_publish:"Confirm to approve and schedule the selected videos.",
+  series_move:"Only the selected posts will move.", series_was:"Previously", series_approval:"Approve and schedule",
+  series_clock:"Check the time. During clock changes, pick a minute that occurs exactly once.",
+  series_range:"Choose a future time within 90 days.", series_zone:"The time zone changed. Reopen the queue.",
+  series_changed:"The plan changed. Review the updates and preview the times again.",
+  series_missing:"File unavailable. Remove this video from the selection.", series_direct:"Review this TikTok post individually.",
+  series_previous:"An earlier part needs attention. Select it too or check the queue.",
+  series_following:"The next part is scheduled too early. Select both or choose an earlier start.",
+  series_full:"No available time in the 60 days after the selected start.",
+  series_gone:"A destination or video is unavailable. Refresh the queue.", series_refresh:"Refresh queue",
   history_restore:"Return to queue", history_confirm:"Return this video to the queue with the destinations and delivery settings shown?",
   history_missing:"The original file is gone. Upload the video again.", history_targets:"Add a destination in the channel settings first.",
   history_duration:"The video exceeds the channel duration limit. Adjust the limit before retrying.",
@@ -865,7 +910,7 @@ async function api(path, opts = {}) {
   const r = await fetch(path, {method: opts.method || (body ? "POST" : "GET"), headers, body});
   if (opts.raw && r.ok) return r;
   let data = null; try { data = await r.json(); } catch (e) {}
-  if (!r.ok) { const msg = data && (data.detail || data.message) || ("HTTP " + r.status); const err = new Error(typeof msg === "string" ? msg : JSON.stringify(msg)); err.status = r.status; throw err; }
+  if (!r.ok) { const msg = data && (data.detail || data.message) || ("HTTP " + r.status); const err = new Error(typeof msg === "string" ? msg : JSON.stringify(msg)); err.status = r.status; err.detail = msg; throw err; }
   return data;
 }
 function toast(text, bad = false) {
@@ -1493,7 +1538,147 @@ async function viewQueue(quiet = false) {
     <button class="btn" data-act="queue-next" ${next ? "" : "disabled"}>${t("queue_next")}</button></div>` : "";
   const list = $("#qlist");
   if (quiet && (stack.length || list.contains(document.activeElement))) return;
+  const candidates = posts.filter(p => p.series_eligible);
+  if (can("editor") && candidates.length) {
+    body = `<button class="btn block" id="plan-series" style="margin-top:14px">${icon("clock","s accent")}${t("series")}</button>` + body;
+  }
   list.innerHTML = (itemRows ? `<div class="section"><div class="head"><h2>${status === "failed" ? t("items_failed") : t("processing_now")}</h2></div><div class="list">${itemRows}</div></div>` : "") + body + pager;
+  const plan = $("#plan-series",list);
+  if (plan) plan.onclick = () => seriesSheet(candidates,status,posts.length-candidates.length);
+}
+
+function seriesSheet(posts,status,excluded) {
+  const zone = TZ, device = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const different = !!device && device !== zone;
+  const stamp = (ms,timeZone) => {
+    const v = new Intl.DateTimeFormat("en-GB",{timeZone,year:"numeric",month:"2-digit",day:"2-digit",
+      hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(ms));
+    const d = Object.fromEntries(v.map(({type,value})=>[type,value]));
+    return d.year+"-"+d.month+"-"+d.day+"T"+d.hour+":"+d.minute;
+  };
+  const initial = Math.ceil((Date.now()+600000)/300000)*300000;
+  const sh = openSheet(t("series"),`<form id="series" class="wrap series-form">
+    <div id="series-pick"><div class="section">
+      ${different ? `<div class="slot-zones">${seg("series_zone","schedule",[
+        ["schedule",t("cal_schedule")],["device",t("cal_device")]])}</div>` : ""}
+      <div class="list">
+        <label class="field"><span class="lbl" id="series-zone"></span>
+          <input type="datetime-local" name="first" value="${stamp(initial,zone)}" required></label>
+        ${inp("interval",t("series_gap"),60,'type="number" min="1" max="10080" step="1" inputmode="numeric" required')}
+      </div><p class="cap">${t("series_tip")}</p></div>
+      <div class="section"><div class="head"><h2>${t("series_pick")}</h2>
+        <button type="button" class="btn sm" id="series-all"></button></div>
+        <div class="list">${posts.map(p => `<label class="check">
+          <input type="checkbox" name="post" value="${p.id}"><span class="box">${icon("check","s")}</span>
+          <span class="grow"><span class="ellipsis" style="display:block">${esc(p.title || p.caption.split("\n")[0] || "#"+p.id)}</span>
+            <span class="ellipsis sub" style="display:block">${esc(p.account)}${p.parts>1 ? " · "+p.part+"/"+p.parts : ""}</span>
+            ${status==="scheduled" ? `<span class="tiny muted">${when(p.scheduled_at)} · ${esc(zone)}</span>` : ""}</span>
+          ${p.thumb ? `<img src="${esc(p.thumb)}" alt="" class="thumb" loading="lazy">` : ""}</label>`).join("")}</div>
+        ${excluded ? `<p class="cap">${t("series_excluded",{n:excluded})}</p>` : ""}
+      </div>
+    </div>
+    <div id="series-review" class="series-review" hidden></div>
+    <div class="links-actions"><div class="small danger" role="alert"></div>
+      <button type="submit" class="btn block primary" disabled></button></div></form>`);
+  const form = $("#series",sh), first = form.elements.first;
+  const pick = $("#series-pick",sh), review = $("#series-review",sh), btn = $("button[type=submit]",form);
+  const alert = $("[role=alert]",form), all = $("#series-all",form);
+  const boxes = [...form.querySelectorAll("[name=post]")];
+  const selected = () => boxes.filter(b=>b.checked).map(b=>Number(b.value));
+  const chosenZone = () => form.elements.series_zone?.value === "device" ? device : zone;
+  let proposal = null, pending = false;
+  const label = () => {
+    const n = selected().length;
+    all.textContent = t(n===posts.length ? "series_clear" : "series_all");
+    $("#series-zone",form).textContent = t("cal_time")+" · "+chosenZone();
+    btn.disabled = pending || !n;
+    btn.textContent = t(proposal ? (status === "approval" ? "series_approval" : "series_save") : "series_preview") + " · " + n;
+  };
+  function edit() {
+    proposal = null; alert.textContent = ""; pick.hidden = false; review.hidden = true;
+    review.replaceChildren(); sh.scrollTop = 0; label();
+  }
+  all.onclick = () => {
+    const on = selected().length < boxes.length;
+    for (const box of boxes) box.checked = on;
+    alert.textContent = ""; label();
+  };
+  form.oninput = () => { alert.textContent = ""; label(); };
+  form.querySelectorAll("[data-seg=series_zone] button").forEach(b=>b.onclick=()=>{
+    if (b.getAttribute("aria-pressed")==="true") return;
+    const changed = first.value !== stamp(initial,chosenZone());
+    setTimeout(()=>{ first.value = changed ? "" : stamp(initial,chosenZone()); label(); });
+  });
+  label();
+  const format = (ts,timeZone,withTime=true) => new Date(ts*1000).toLocaleString(LANG,{
+    timeZone, dateStyle:withTime ? "medium" : "long", ...(withTime ? {timeStyle:"short"} : {})});
+  function render(data) {
+    let last = "", html = "";
+    for (const r of [...data.rows].sort((a,b)=>a.at-b.at)) {
+      const date = format(r.at,zone,false);
+      if (date!==last) {
+        html += (last ? "</div></div>" : "") + `<div class="section"><div class="head"><h2>${esc(date)}</h2></div><div class="list">`;
+        last = date;
+      }
+      const target = [r.account, r.inbox ? t("draft") : "", ["private","public","unlisted"].includes(r.visibility) ? t(r.visibility) : ""].filter(Boolean).join(" · ");
+      html += `<div class="item" data-planned="${r.id}">
+        <span class="series-time">${clock(r.at)}</span>
+        <div class="grow"><div class="source-title">${esc(r.title || r.heading || "#"+r.id)}${r.parts>1 ? " · "+r.part+"/"+r.parts : ""}</div>
+          <div class="sub source-title">${esc(target)}</div>
+          <div class="tiny muted source-title">${t("queue_channel")} · ${esc(r.channel)}</div>
+          ${different ? `<div class="tiny muted">${t("cal_device")} · ${esc(format(r.at,device))}</div>` : ""}
+          ${r.old ? `<div class="tiny muted">${t("series_was")} · ${esc(format(r.old,zone))}</div>` : ""}
+          ${r.wait ? `<div class="tiny danger">${t("wait_"+r.wait)}</div>` : ""}
+          ${r.caption || r.heading ? `<details><summary>${t("caption")}</summary><div class="copy">${esc([r.heading,r.caption].filter(Boolean).join("\n"))}</div></details>` : ""}
+        </div></div>`;
+    }
+    review.innerHTML = `<div class="section"><div class="head"><h2>${t("series_review")}</h2>
+      <button type="button" class="btn sm" id="series-edit">${t("links_edit")}</button></div>
+      <span class="tag">${esc(zone)}</span>
+      ${data.paused ? `<p class="cap danger">${t("paused_all")}</p>` : ""}
+      <p class="cap">${t(status==="approval" ? "series_publish" : "series_move")}</p></div>${html}</div></div>`;
+    $("#series-edit",review).onclick = edit;
+    pick.hidden = true; review.hidden = false; sh.scrollTop = 0;
+  }
+  form.onsubmit = async e => {
+    e.preventDefault();
+    if (pending || !selected().length) return;
+    const payload = proposal || {ids:selected(),status,local_time:first.value,zone,
+      device_zone:chosenZone()===zone ? "" : device,gap:+form.elements.interval.value};
+    pending = true; form.inert = true; btn.disabled = true;
+    btn.innerHTML = '<span class="spin"></span>'; alert.textContent = "";
+    try {
+      const data = await api("/api/app/queue/series",{body:payload});
+      if (data.saved) {
+        S.home = null;
+        if (S.tab === "queue") viewQueue();
+        if (stack.at(-1)!==sh) return;
+        const day = stamp(Math.min(...data.rows.map(r=>r.at))*1000,zone).slice(0,10);
+        form.innerHTML = `<div class="next"><div class="row">${icon("check","accent")}<h2>${t("series_done",{n:data.rows.length})}</h2></div>
+          <p class="cap">${esc(format(Math.min(...data.rows.map(r=>r.at)),zone))} · ${esc(zone)}</p></div>
+          <button class="btn primary block section" id="series-calendar" type="button">${icon("calendar","s")}${t("cal_full")}</button>`;
+        sh.scrollTop = 0;
+        $("#series-calendar",sh).onclick = () => {
+          closeSheet(); queueFilter.date = day; queueFilter.returnTab = "scheduled"; queueFilter.page = 0;
+          S.qtab = "calendar"; go("queue");
+        };
+      } else if (stack.at(-1)===sh) {
+        proposal = {...payload,confirm:data.confirm}; render(data);
+      }
+    } catch (err) {
+      if (stack.at(-1)!==sh) return;
+      edit();
+      const reason = err.detail?.reason || (err.status===404 ? "gone" : "");
+      const p = posts.find(x=>x.id===err.detail?.post_id);
+      alert.textContent = (p ? "#"+p.id+" · "+(p.title || p.account).slice(0,70)+" — " : "") +
+        (reason ? t("series_"+reason) : err.message);
+      if (["gone","changed","zone"].includes(reason)) {
+        const refresh = document.createElement("button");
+        refresh.type = "button"; refresh.className = "btn sm block"; refresh.textContent = t("series_refresh");
+        refresh.onclick = () => { closeSheet(); viewQueue(); }; alert.append(refresh);
+      }
+    } finally { pending = false; form.inert = false; if (btn.isConnected) label(); }
+  };
 }
 
 async function directForm(sh, p) {
@@ -1800,6 +1985,7 @@ async function postSheet(id, p, statusMessage = "", captionDraft) {
     busy(b, true);
     try {
       const saved = await api(`/api/app/posts/${id}`, {body: {action: b.dataset.pa,
+        original_at:p.scheduled_at, original_status:p.status,
         ...(b.dataset.pa === "caption" ? {caption:caption.value, youtube_heading:heading?.value} : {}),
         previous_caption:p.caption, previous_heading:p.youtube_heading, checked_platform:!!checked?.checked}});
       if (stack.at(-1) !== sh) return;

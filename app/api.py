@@ -32,9 +32,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, contains_eager
 
 from . import (auth, browser, channel_checks, core, direct, farm, jobs, montage, pipeline, planner,
-               profiles, safety, scheduler, sources, tg, updates, video_links)
+               profiles, safety, scheduler, series, sources, tg, updates, video_links)
 from .config import settings as env
-from .db import get_db
+from .db import get_db, lock_schedule
 from .models import (Account, Asset, Channel, ChannelCheck, ChannelTarget, Clip, Event, Item, Member, Post, Preset,
                      Profile, now)
 
@@ -205,6 +205,9 @@ def post_view(db: Session, p: Post, *, metadata: tuple[str, bool, bool] | None =
         wait = planner.wait_reason(enabled, acc, earlier)
     return {"id": p.id, "clip_id": p.clip_id, "channel_id": p.channel_id, "account_id": p.account_id,
             "account": pipeline._account_label(acc), "platform": acc.platform if acc else "",
+            "series_eligible": bool(alive and p.status in ("scheduled", "approval") and acc
+                                    and not direct.enabled(acc) and not pipeline.post_needs_review(p)
+                                    and not p.tiktok_publish_id),
             "direct_review": direct.enabled(acc) and (p.status != "scheduled" or not direct.approved(p)),
             "tiktok_inbox": bool(acc and acc.platform == "tiktok" and acc.method == "api"
                                  and (p.status == "draft" or (acc.api or {}).get("mode", "inbox") == "inbox")),
@@ -846,6 +849,11 @@ def queue_filters(user: dict = Depends(viewer), db: Session = Depends(get_db)):
     }
 
 
+@router.post("/api/app/queue/series")
+def series_plan(body: series.Plan, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    return series.arrange(db, user, body)
+
+
 @router.get("/api/app/posts/{pid}")
 def post_get(pid: int, user: dict = Depends(viewer), db: Session = Depends(get_db)):
     post = own_ch(user, db, db.get(Post, pid))
@@ -905,6 +913,7 @@ def post_slot(pid: int, not_before: int | None = Query(None, gt=0),
               device_zone: str = Query("", max_length=100),
               user: dict = Depends(editor), db: Session = Depends(get_db)):
     post = own_ch(user, db, db.get(Post, pid))
+    own(user, post.account)
     if post.status not in ("scheduled", "failed") or pipeline.post_needs_review(post):
         raise HTTPException(409, "This video cannot be rescheduled now")
     if (not_before is None) == (local_time is None):
@@ -949,6 +958,9 @@ def post_action(pid: int, body: PostAction, user: dict = Depends(editor), db: Se
     p = own_ch(user, db, db.get(Post, pid))
     own(user, p.account)
     a = body.action
+    if ((body.original_at is not None and p.scheduled_at != body.original_at)
+            or (body.original_status and p.status != body.original_status)):
+        raise HTTPException(409, "Schedule changed. Reopen the post.")
     if ((body.previous_caption is not None and p.caption != body.previous_caption)
             or (body.previous_heading is not None and p.youtube_heading != body.previous_heading)):
         raise HTTPException(409, core.t(core.lang(db), "caption_changed"))
@@ -976,9 +988,8 @@ def post_action(pid: int, body: PostAction, user: dict = Depends(editor), db: Se
         if not pipeline.schedule_post(db, p, restart=True, checked=checked):
             raise HTTPException(409, "The video state changed. Reopen its card.")
     elif a == "reschedule" and p.status in ("scheduled", "failed"):
-        if ((body.original_at is not None and p.scheduled_at != body.original_at)
-                or (body.original_status and p.status != body.original_status)
-                or (body.zone and body.zone != core.tz(db).key)):
+        lock_schedule(db)
+        if body.zone and body.zone != core.tz(db).key:
             raise HTTPException(409, "Schedule changed. Reopen the post.")
         slot = reschedule_slot(db, p, body.at) if body.at else 0
         if body.expected_at and slot != body.expected_at:
@@ -986,8 +997,11 @@ def post_action(pid: int, body: PostAction, user: dict = Depends(editor), db: Se
         if not pipeline.schedule_post(db, p, at=slot, checked=checked):
             raise HTTPException(409, "The video state changed. Reopen its card.")
     elif a == "skip" and p.status in ("approval", "scheduled", "failed"):
-        changed = db.execute(update(Post).where(Post.id == pid, Post.status == p.status)
-                             .values(status="skipped"))
+        changed = db.execute(update(Post).where(
+            Post.id == pid, Post.status == p.status, Post.scheduled_at == p.scheduled_at,
+            Post.caption == p.caption, Post.youtube_heading == p.youtube_heading,
+            Post.tiktok_publish_id == p.tiktok_publish_id, Post.tiktok_check_until == p.tiktok_check_until,
+            Post.needs_review == p.needs_review, Post.error == p.error).values(status="skipped", immediate_until=0))
         db.commit()
         if changed.rowcount != 1:
             raise HTTPException(409, "The video state changed. Reopen its card.")

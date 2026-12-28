@@ -2,6 +2,10 @@
 
 ## 0.5.0 — 2026-12-28
 
+- Approve or move up to 25 posts together. Preview times, captions and destinations. Recheck bookings before saving the entire selection.
+- Recheck publication windows after interruptions. The Now override expires after five minutes. The new `posts.immediate_until` column defaults to 0 for existing posts.
+- Isolate worker failures, recheck the destination before sending and preserve uncertain submissions for review after a restart.
+- Fix missing frames at splits, subtitle boundaries, rotated and non-square-pixel footage, Matroska trims and GIF overlays.
 - Import up to 30 video links in the bot or Mini App. Preview duplicates and destinations before adding selected links in the app.
 - Return a skipped video to the queue, inspect its parts and download them even without posts from Queue → Sources. Open an existing video directly from import preview.
 - Handle simultaneous imports of overlapping lists in opposite orders on PostgreSQL.

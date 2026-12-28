@@ -214,6 +214,9 @@ class Post(Base):
     # approval -> scheduled -> publishing -> published | draft | failed | skipped
     status: Mapped[str] = mapped_column(String(16), default="scheduled", index=True)
     scheduled_at: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    # A user explicitly chose "Now". An interrupted job must not reuse that
+    # choice hours later, outside the channel's publication windows.
+    immediate_until: Mapped[int] = mapped_column(Integer, default=0)
     published_at: Mapped[int] = mapped_column(Integer, default=0)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str] = mapped_column(Text, default="")
