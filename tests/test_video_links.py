@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from app import bot, core, pipeline, profiles, sources, video_links
 from app.db import SessionLocal
@@ -50,15 +50,26 @@ def test_preview_confirm_and_repeat(client, db):
     urls = [WATCH, SHORT, TT, "https://example.org"]
     preview = client.post(path, headers=headers(), json={"urls": urls}).json()
     assert [r["status"] for r in preview["rows"]] == ["ready", "repeat", "ready", "invalid"]
+    assert not any({"item_id", "item_status"} & row.keys() for row in preview["rows"])
     assert preview["route"]["targets"][0]["confirm"] is True
     assert db.query(Item).count() == 0
     # New feed results while the editor is reviewing must be preserved.
     existing = pipeline.add_url(db, ch, SHORT)
+    existing.status = "failed"
+    db.commit()
     body = {"urls": urls, "route": preview["route"]}
     saved = client.post(path, headers=headers(), json=body).json()
     assert [r["status"] for r in saved["rows"]] == ["exists", "repeat", "added", "invalid"]
+    first, repeat, added, invalid = saved["rows"]
+    assert (first["item_id"], first["item_status"]) == (existing.id, "failed")
+    assert isinstance(added["item_id"], int) and added["item_status"] == "new"
+    assert db.get(Item, added["item_id"]).source_vid == video_links.parse(TT).vid
+    assert not any({"item_id", "item_status"} & row.keys() for row in (repeat, invalid))
     again = client.post(path, headers=headers(), json=body).json()
     assert [r["status"] for r in again["rows"]] == ["exists", "repeat", "exists", "invalid"]
+    assert again["rows"][2] == {**added, "status": "exists"}
+    refreshed = client.post(path, headers=headers(), json={"urls": urls}).json()
+    assert refreshed["rows"] == again["rows"]
     assert db.query(Item).count() == 2
     assert pipeline.add_url(db, ch, WATCH).id == existing.id
     assert client.post(path, headers=headers(), json={"urls": [TT] * 31}).status_code == 422
@@ -84,17 +95,69 @@ def test_import_refuses_route_changes_and_other_profiles(client, db):
     assert not db.scalar(select(Item))
 
 
-def test_two_editors_one_import(db):
+@pytest.mark.parametrize("reverse", [False, True])
+def test_two_editors_one_import(db, monkeypatch, reverse):
     ch = setup_route(db)
+    channel_id = ch.id
+    left = [SHORT, TT, "https://youtu.be/12345678901"]
+    right = [TT, WATCH] if reverse else [WATCH, TT]
+    right.append("https://youtu.be/ABCDEFGHIJK")
     barrier = Barrier(2)
-    def add(_):
-        with SessionLocal() as session:
+    insert_once = video_links.insert_once
+
+    def sync_first_write(session, *args, **kwargs):
+        # Both initial lookups must see an empty channel. Losing inserts
+        # must still return the winner's item IDs and processing statuses.
+        if not session.info.get("synced"):
+            session.info["synced"] = True
             barrier.wait(timeout=10)
-            return video_links.batch(session, ch.id, [SHORT, TT], save=True)
+        return insert_once(session, *args, **kwargs)
+
+    monkeypatch.setattr(video_links, "insert_once", sync_first_write)
+
+    def add(urls):
+        with SessionLocal() as session:
+            return video_links.batch(session, channel_id, urls, save=True)
+
     with ThreadPoolExecutor(max_workers=2) as pool:
-        rows = list(pool.map(add, range(2)))
-    assert sum(row["status"] == "added" for batch in rows for row in batch) == 2
-    assert db.query(Item).count() == 2
+        results = list(pool.map(add, (left, right)))
+    assert sum(row["status"] == "added" for rows in results for row in rows) == 4
+    assert sum(row["status"] == "exists" for rows in results for row in rows) == 2
+    assert db.query(Item).count() == 4
+    for urls, rows in zip((left, right), results, strict=True):
+        inserted = [row["item_id"] for row in rows if row["status"] == "added"]
+        assert inserted == sorted(inserted)
+        for url, row in zip(urls, rows, strict=True):
+            link = video_links.parse(url)
+            assert row["url"] == link.url
+            assert row["item_status"] == "new"
+            assert db.get(Item, row["item_id"]).source_vid == link.vid
+
+
+def test_batch_refs_are_channel_scoped_and_bounded(db):
+    ch, other = setup_route(db), setup_route(db)
+    urls = [f"https://youtu.be/{i:011d}" for i in reversed(range(video_links.LIMIT))]
+    sibling = pipeline.add_url(db, other, urls[0])
+    saved = pipeline.add_url(db, ch, urls[1])
+    saved.status = "done"
+    db.commit()
+    reads = []
+
+    def count_selects(_conn, _cursor, statement, *_):
+        if statement.lstrip().upper().startswith("SELECT"):
+            reads.append(statement)
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", count_selects)
+    try:
+        rows = video_links.batch(db, ch.id, urls, save=True)
+    finally:
+        event.remove(engine, "before_cursor_execute", count_selects)
+    assert len(reads) <= 2
+    assert rows[0]["status"] == "added" and rows[0]["item_id"] != sibling.id
+    assert (rows[1]["item_id"], rows[1]["item_status"]) == (saved.id, "done")
+    ids = [row["item_id"] for row in rows if row["status"] == "added"]
+    assert len(ids) == video_links.LIMIT - 1 and ids == sorted(ids)
 
 
 def test_repeated_feed_entries_and_manual_link(db, sent, monkeypatch):

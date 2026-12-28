@@ -3,6 +3,8 @@
 ## 0.5.0 — 2026-12-28
 
 - Import up to 30 video links in the bot or Mini App. Preview duplicates and destinations before adding selected links in the app.
+- Return a skipped video to the queue, inspect its parts and download them even without posts from Queue → Sources. Open an existing video directly from import preview.
+- Handle simultaneous imports of overlapping lists in opposite orders on PostgreSQL.
 - Download a finished MP4 and cover, copy the caption and approve a single destination from a post card. Search the queue and calendar by source link.
 - Match audio and video duration, encode simple presets in one pass and render only the first part for split previews.
 - Improved Shorts discovery, missing TikTok publication dates and selection of the completed download file.

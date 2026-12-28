@@ -1,9 +1,6 @@
 """Profiles, the duplicate guard, account caps, banner variants, statistics, bot commands."""
 
-import shutil
-from pathlib import Path
 
-import pytest
 
 from app import montage, pipeline, profiles, sources, stats
 from app.models import Account, Channel, ChannelTarget, Clip, Item, Member, Post, Profile, now

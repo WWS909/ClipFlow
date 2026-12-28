@@ -44,6 +44,13 @@ gets its own topic in a group with Publish / Caption / Skip buttons.
 
 ## Import a batch of videos
 
+<p>
+<img src="docs/screenshots/import.png" width="215" alt="Review links and select videos">
+<img src="docs/screenshots/source.png" width="215" alt="Parts, destinations and downloads">
+</p>
+
+The screenshots show demo data.
+
 1. Open **Channels → Import videos**. Choose a channel with a destination and paste up to 30 links to your own YouTube, Shorts or TikTok videos, one per line.
 2. Select **Check links**. Review the destinations, approval mode, schedule and duplicates. Uncheck videos to exclude them. The preview checks the URL format and channel records locally. The worker checks actual availability during download.
 3. Select **Add to queue**. Open **In progress** to see processing stages, errors and the next attempt. You can skip a source before downloading starts.
@@ -52,6 +59,13 @@ gets its own topic in a group with Publish / Caption / Skip buttons.
 You can also send the bot up to 30 links in one message. Choosing a channel queues the batch immediately using that channel's settings. The bot reports added links, repeats and invalid links. Use the arrows to page through channels. A ⚠ marks channels without destinations.
 
 Shorts, watch and youtu.be links with the same YouTube ID count as one source. TikTok short links only expose a share code before download. The preview can match identical codes. Processing also checks for identical files.
+
+### Find a video you already added
+
+Open **Queue → Sources**. Filter by channel or processing state, or search by title or link. Selecting **Already in channel** during import opens the existing video and preserves your other selections.
+
+- **Skipped a video by mistake?** Select **Skipped**, open the video and choose **Return to queue**. Review the destinations before confirming. The current channel settings apply, including automatic scheduling. If an upload is missing, the video is too long or there are no destinations, the card explains how to proceed.
+- **Need a specific part?** The source card shows ten parts per page in order. Select an account to open its post. You can also download the MP4 and cover for a part with no posts while the files are still on the server.
 
 ## Destinations and approval
 

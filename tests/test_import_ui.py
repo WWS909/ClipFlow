@@ -40,6 +40,9 @@ def test_review_and_import(client, db, lang, width, theme):
         button.click()
         expect(find("#links-queue")).to_be_visible()
         assert db.query(Item).count() == 2
+        find("#links-form [data-show-source]").click()
+        expect(find("#source-card")).to_contain_text("6QSeE3C9soQ")
+        find(".sheet").last.locator("[data-close]").click()
         find("#links-queue").click()
         expect(find("#qlist")).to_contain_text("6QSeE3C9soQ")
         expect(find("#qlist")).not_to_contain_text("7499999999999999999")

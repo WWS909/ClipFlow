@@ -14,7 +14,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from .models import Item, now
+from .models import Channel, Item, now
 
 LIMIT = 30
 YT = {"www.youtube.com", "m.youtube.com", "youtube.com", "music.youtube.com"}
@@ -77,10 +77,27 @@ def from_message(text: str) -> list[str]:
 
 def insert_once(db: Session, channel: int, vid: str, url: str, **values) -> bool:
     """Caller commits the whole batch. Suppress only a duplicate source ID."""
-    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else pg_insert
-    stmt = insert(Item).values(channel_id=channel, source_vid=vid, url=url, **values)
+    if db.get_bind().dialect.name == "sqlite":
+        stmt = sqlite_insert(Item).values(channel_id=channel)
+    else:
+        # PostgreSQL: evaluate the channel key before taking any unique item
+        # locks. FOR NO KEY UPDATE serializes writers for this channel until
+        # commit, so [A, B] and [B, A] cannot each hold the other's next key.
+        # Keep feed polls and batches in input order, with no extra round trip.
+        key = select(Channel.id).where(Channel.id == channel).with_for_update(key_share=True)
+        stmt = pg_insert(Item).values(channel_id=key.scalar_subquery())
+    stmt = stmt.values(source_vid=vid, url=url, **values)
     stmt = stmt.on_conflict_do_nothing(index_elements=[Item.channel_id, Item.source_vid])
     return db.execute(stmt.returning(Item.id)).scalar_one_or_none() is not None
+
+
+def _item_refs(db: Session, channel: int, ids: set[str]) -> dict[str, dict]:
+    if not ids:
+        return {}
+    query = select(Item.source_vid, Item.id, Item.status).where(
+        Item.channel_id == channel, Item.source_vid.in_(ids))
+    return {vid: {"item_id": item_id, "item_status": status}
+            for vid, item_id, status in db.execute(query)}
 
 
 def batch(db: Session, channel: int, urls: list[str], *, save: bool = False) -> list[dict]:
@@ -88,24 +105,32 @@ def batch(db: Session, channel: int, urls: list[str], *, save: bool = False) -> 
         raise ValueError("Link count out of range")
     parsed = [parse(u) for u in urls]
     ids = {link.vid for link in parsed if link}
-    existing = set(db.scalars(select(Item.source_vid).where(
-        Item.channel_id == channel, Item.source_vid.in_(ids)))) if ids else set()
+    existing = _item_refs(db, channel, ids)
     rows = []
+    pending = {}
     seen = set()
     for link in parsed:
         if not link:
             rows.append({"status": "invalid"})
             continue
+        row = {"url": link.url, "platform": link.platform}
         if link.vid in seen:
-            status = "repeat"
+            row["status"] = "repeat"
         elif link.vid in existing:
-            status = "exists"
+            row.update(status="exists", **existing[link.vid])
         elif save:
-            status = "added" if insert_once(db, channel, link.vid, link.url, published_at=now()) else "exists"
+            added = insert_once(db, channel, link.vid, link.url, published_at=now())
+            row["status"] = "added" if added else "exists"
+            pending[link.vid] = row
         else:
-            status = "ready"
+            row["status"] = "ready"
         seen.add(link.vid)
-        rows.append({"status": status, "url": link.url, "platform": link.platform})
+        rows.append(row)
     if save:
+        # A concurrent insert that won ON CONFLICT may only be visible on
+        # the next statement. Resolve all new and conflicting rows together.
+        refs = _item_refs(db, channel, set(pending))
+        for vid, row in pending.items():
+            row.update(refs[vid])
         db.commit()
     return rows

@@ -620,11 +620,14 @@ class LinkImport(BaseModel):
     route: dict | None = None
 
 
-@router.post("/api/app/channels/{cid}/links")
-def import_links(cid: int, body: LinkImport, user: dict = Depends(editor), db: Session = Depends(get_db)):
+def source_channel(db: Session, user: dict, cid: int) -> Channel:
     c = own(user, db.get(Channel, cid))
     if user.get("_profile") and c.profile_id != user["_profile"]:
         _404()
+    return c
+
+
+def source_route(db: Session, user: dict, c: Channel) -> dict:
     targets = []
     for account in sorted(c.targets, key=lambda a: a.id):
         own(user, account)
@@ -632,14 +635,19 @@ def import_links(cid: int, body: LinkImport, user: dict = Depends(editor), db: S
                         "platform": account.platform, "method": account.method,
                         "confirm": c.approval or direct.enabled(account),
                         "inbox": account.method == "api" and not direct.enabled(account)})
-    route = {"channel": c.id, "name": c.name, "profile": c.profile_id, "enabled": c.enabled,
-             "approval": c.approval, "preset": c.preset_id, "targets": targets,
-             "max_duration": c.max_duration, "schedule": scheduler_view(c.schedule),
-             "tz": core.tz(db).key, "visibility": (c.options or {}).get("visibility", "public"),
-             "made_for_kids": bool((c.options or {}).get("made_for_kids"))}
+    return {"channel": c.id, "name": c.name, "profile": c.profile_id, "enabled": c.enabled,
+            "approval": c.approval, "preset": c.preset_id, "targets": targets,
+            "max_duration": c.max_duration, "schedule": scheduler_view(c.schedule),
+            "tz": core.tz(db).key, "visibility": (c.options or {}).get("visibility", "public"),
+            "made_for_kids": bool((c.options or {}).get("made_for_kids"))}
+
+
+@router.post("/api/app/channels/{cid}/links")
+def import_links(cid: int, body: LinkImport, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    route = source_route(db, user, source_channel(db, user, cid))
     if body.route is not None and body.route != route:
         raise HTTPException(409, "Channel changed. Check the links again.")
-    if body.route is not None and not targets:
+    if body.route is not None and not route["targets"]:
         raise HTTPException(409, "Choose a destination in the channel first.")
     rows = video_links.batch(db, cid, body.urls, save=body.route is not None)
     return {"rows": rows, "route": route}
@@ -700,15 +708,66 @@ def items(status: str = "", channel: int = 0, limit: int = Query(50, ge=1, le=20
     return [item_view(i, name, enabled) for i, name, enabled in db.execute(q.offset(offset).limit(limit))]
 
 
+def retry_blocker(item: Item, channel: Channel) -> str:
+    if item.status not in ("failed", "skipped", "new"):
+        return "state"
+    if not item.url and not (item.raw_path and Path(item.raw_path).is_file()):
+        return "missing"
+    if channel.max_duration and item.duration > channel.max_duration:
+        return "duration"
+    if not channel.targets:
+        return "targets"
+    return ""
+
+
+@router.get("/api/app/items/{iid}")
+def item_details(iid: int, offset: int = Query(0, ge=0), user: dict = Depends(viewer),
+                 db: Session = Depends(get_db)):
+    """Keep rendered parts accessible even when they have no destination posts."""
+    item = db.get(Item, iid)
+    if not item:
+        _404()
+    channel = source_channel(db, user, item.channel_id)
+    editor_role = auth.allowed(user["_role"], "editor")
+    blocker = retry_blocker(item, channel) if editor_role else "role"
+    page = db.scalars(select(Clip).where(Clip.item_id == iid).order_by(
+        Clip.part, Clip.id).offset(offset).limit(11)).all()
+    clips = {c.id: {"id": c.id, "part": c.part, "parts": c.parts, "duration": c.duration,
+                    "files": export_files(c), "posts": []} for c in page[:10]}
+    if clips:
+        q = (select(Post.id, Post.status, Post.clip_id, Account)
+             .join(Account, Account.id == Post.account_id)
+             .where(Post.channel_id == channel.id, Post.clip_id.in_(list(clips))).order_by(Post.id))
+        if user.get("_allowed") is not None:
+            q = q.where(Account.profile_id.in_(user["_allowed"]))
+        for pid, state, clip_id, account in db.execute(q):
+            clips[clip_id]["posts"].append({"id": pid, "status": state,
+                                            "account": pipeline._account_label(account),
+                                            "platform": account.platform})
+    return {**item_view(item, channel.name, channel.enabled),
+            "clips": list(clips.values()), "has_more": len(page) > 10,
+            "route": source_route(db, user, channel) if editor_role else None,
+            "can_retry": not blocker, "retry_blocker": blocker}
+
+
 class ItemAction(BaseModel):
     action: str
+    expected_status: str | None = None
+    route: dict | None = None
 
 
 @router.post("/api/app/items/{iid}")
 def item_action(iid: int, body: ItemAction, user: dict = Depends(editor), db: Session = Depends(get_db)):
-    i = own_ch(user, db, db.get(Item, iid))
+    i = db.get(Item, iid)
+    if not i:
+        _404()
+    channel = source_channel(db, user, i.channel_id)
+    if body.expected_status is not None and i.status != body.expected_status:
+        raise HTTPException(409, "Video status changed. Check it again.")
     if body.action == "retry" and i.status in ("failed", "skipped", "new"):
-        if not pipeline.retry_item(db, i, ("failed", "skipped", "new")):
+        if body.route is not None and (body.route != source_route(db, user, channel) or retry_blocker(i, channel)):
+            raise HTTPException(409, "Channel or source changed. Confirm the destinations again.")
+        if not pipeline.retry_item(db, i, (i.status,)):
             raise HTTPException(409, "The video is already being processed")
     elif body.action == "skip" and i.status in ("new", "failed"):
         changed = db.execute(update(Item).where(Item.id == iid, Item.status == i.status,
