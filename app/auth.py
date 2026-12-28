@@ -120,3 +120,29 @@ def need(role: str):
             raise HTTPException(403, "not allowed for your role")
         return user
     return dep
+
+
+def download_actor(resource: str, uid: int, scope: list[int] | None = None) -> str:
+    # Keep Telegram IDs out of download URLs, including the browser history.
+    tag = "" if scope is None else ":" + ",".join(map(str, sorted(scope)))
+    message = f"{resource}:{uid}{tag}".encode()
+    return hmac.new(env.secret_key.encode(), message, hashlib.sha256).hexdigest()[:32]
+
+
+def download_scope(db, resource: str, actor: str, *, bind_profiles: bool = False) -> list[int] | None:
+    "Recheck team access when a signed report or archive is actually opened."
+    from sqlalchemy import select
+    from .models import Member
+
+    def matches(uid, profiles):
+        expected = download_actor(resource, uid, profiles if bind_profiles else None)
+        return hmac.compare_digest(expected, actor)
+
+    for uid in env.owner_ids:
+        if matches(uid, []):
+            return None
+    for uid, role, profiles in db.execute(select(Member.tg_id, Member.role, Member.profiles)):
+        scope = [int(x) for x in profiles] if profiles else []
+        if matches(uid, scope) and allowed(role, "viewer"):
+            return scope or None
+    raise HTTPException(403, "access changed")

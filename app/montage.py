@@ -14,9 +14,8 @@ One source video becomes one or more finished clips:
   6. intro       a title card in front (coloured background, optional voice)
   7. end         the last frame freezes with a closing banner
 
-Every step is a separate ffmpeg run with a high-quality intermediate file:
-slower than one giant filter graph, but each step is simple, testable, and an
-error points at the step that failed.
+Simple trim/format/volume presets encode directly to the final file. More
+complex presets use high-quality intermediate files between stages.
 """
 
 from __future__ import annotations
@@ -25,6 +24,7 @@ import copy
 import json
 import math
 import random
+import re
 import shutil
 import subprocess
 import textwrap
@@ -90,6 +90,7 @@ class Media:
     duration: float
     has_audio: bool
     audio_streams: int = 0
+    sample_aspect_ratio: float = 1.0
 
 
 # ------------------------------------------------------------------ helpers
@@ -99,8 +100,9 @@ def merged(settings: dict | None) -> dict:
     for key, value in (settings or {}).items():
         if key not in out:
             continue
-        if isinstance(out[key], dict) and isinstance(value, dict):
-            out[key].update({k: v for k, v in value.items() if k in out[key]})
+        if isinstance(out[key], dict):
+            if isinstance(value, dict):
+                out[key].update({k: v for k, v in value.items() if k in out[key]})
         else:
             out[key] = value
     return out
@@ -121,7 +123,8 @@ def run(args: list[str], timeout: int = 1800) -> None:
 
 def probe(path: str | Path) -> Media:
     cmd = [FFPROBE, "-v", "error", "-show_entries",
-           "stream=codec_type,width,height:stream_tags=rotate:stream_side_data=rotation:format=duration",
+           "stream=codec_type,width,height,duration,start_time,sample_aspect_ratio:stream_disposition=attached_pic:"
+           "stream_tags=rotate,duration:stream_side_data=rotation:format=duration,start_time",
            "-of", "json", str(path)]
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
@@ -129,15 +132,43 @@ def probe(path: str | Path) -> Media:
     except (subprocess.SubprocessError, ValueError, FileNotFoundError) as e:
         raise MontageError(f"cannot read {Path(path).name}") from e
     streams = data.get("streams") or []
-    video = next((s for s in streams if s.get("codec_type") == "video"), None)
+    video = next((s for s in streams if s.get("codec_type") == "video"
+                  and not (s.get("disposition") or {}).get("attached_pic")), None)
     audios = [s for s in streams if s.get("codec_type") == "audio"]
-    try:
-        duration = float((data.get("format") or {}).get("duration") or 0)
-    except ValueError:
-        duration = 0.0
+
+    def seconds(value) -> float:
+        try:
+            n = float(value)
+            return n if math.isfinite(n) else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    container = data.get("format") or {}
+    duration = seconds(container.get("duration"))
     if not video:
         return Media(0, 0, duration, bool(audios), len(audios))
+    # An audio tail may outlive the picture. In that case the container's
+    # duration points past the last frame, breaking cuts and closing banners.
+    picture = seconds(video.get("duration"))
+    if picture > 0:
+        delay = seconds(video.get("start_time")) - seconds(container.get("start_time"))
+        duration = picture + max(0.0, delay)
+    else:
+        # Matroska/WebM often expose only a per-track DURATION tag. It is
+        # the end timestamp including the track's initial delay.
+        tags = video.get("tags") or {}
+        stamp = str(tags.get("DURATION") or tags.get("duration") or "")
+        if re.fullmatch(r"[0-9]+:[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?", stamp):
+            hours, minutes, secs = map(seconds, stamp.split(":"))
+            end = hours * 3600 + minutes * 60 + secs
+            picture = end - seconds(container.get("start_time"))
+            if math.isfinite(picture) and 0 < picture <= (duration or math.inf):
+                duration = picture
     w, h = int(video.get("width") or 0), int(video.get("height") or 0)
+    num, _, den = str(video.get("sample_aspect_ratio") or "").partition(":")
+    sar = seconds(num) / seconds(den) if seconds(den) > 0 else 0
+    if not math.isfinite(sar) or sar <= 0:
+        sar = 1.0
     # phone videos are often stored sideways with a "rotate 90" mark; ffmpeg
     # turns the frames upright when decoding, so the real shape is swapped
     rotation = (video.get("tags") or {}).get("rotate")
@@ -147,9 +178,10 @@ def probe(path: str | Path) -> Media:
     try:
         if abs(int(float(rotation or 0))) % 180 == 90:
             w, h = h, w
-    except ValueError:
+            sar = 1 / sar
+    except (ValueError, OverflowError):
         pass
-    return Media(w, h, duration, bool(audios), len(audios))
+    return Media(w, h, duration, bool(audios), len(audios), sar)
 
 
 def font_path(custom: str = "") -> str:
@@ -172,9 +204,11 @@ def hex_rgb(value: str, default=(255, 255, 255)) -> tuple[int, int, int]:
 
 
 def esc(path: str | Path) -> str:
-    """A path inside a filter graph: \\ : ' and , need escaping."""
-    return (str(path).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
-            .replace(",", "\\,").replace("[", "\\[").replace("]", "\\]"))
+    """Escape first for the filter option, then for the enclosing filter graph."""
+    value = str(path)
+    for special in ("\\:'", "\\'[],;"):
+        value = "".join("\\" + c if c in special else c for c in value)
+    return value
 
 
 def even(n: float) -> int:
@@ -233,20 +267,26 @@ def text_card(path: Path, lines: list[str], size: tuple[int, int], font: str, fo
     """A PNG with centred text: a full card (bg) or a rounded pill (box)."""
     from PIL import Image, ImageDraw, ImageFont
     w, h = size
-    try:
-        fnt = ImageFont.truetype(font, font_size) if font else ImageFont.load_default()
-    except OSError:
-        fnt = ImageFont.load_default()
-    probe_img = Image.new("RGBA", (10, 10))
-    draw = ImageDraw.Draw(probe_img)
-    spacing = int(font_size * 0.28)
-    widths, heights = [], []
-    for line in lines:
-        x0, y0, x1, y1 = draw.textbbox((0, 0), line, font=fnt)
-        widths.append(x1 - x0)
-        heights.append(max(y1 - y0, int(font_size * 0.9)))
-    block_w = max(widths or [0])
-    block_h = sum(heights) + spacing * max(0, len(lines) - 1)
+    # Character count alone cannot predict the width of a heading (e.g.
+    # Cyrillic capitals on landscape clips). Fit the measured ink bounds.
+    draw = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    pad = 0 if bg is not None else padding * 2
+    max_w, max_h = max(1, int(w * 0.9) - pad), max(1, int(h * 0.85) - pad)
+    font_size = max(1, font_size)
+    while True:
+        try:
+            fnt = ImageFont.truetype(font, font_size) if font else ImageFont.load_default()
+        except OSError:
+            fnt = ImageFont.load_default()
+        spacing = int(font_size * 0.28)
+        bounds = [draw.textbbox((0, 0), line, font=fnt) for line in lines]
+        heights = [max(y1 - y0, int(font_size * 0.9)) for _, y0, _, y1 in bounds]
+        block_w = max((x1 - x0 for x0, _, x1, _ in bounds), default=0)
+        block_h = sum(heights) + spacing * max(0, len(lines) - 1)
+        if font_size <= 1 or (block_w <= max_w and block_h <= max_h):
+            break
+        ratio = min(max_w / max(1, block_w), max_h / max(1, block_h))
+        font_size = max(1, min(font_size - 1, int(font_size * ratio)))
     if bg is not None:
         img = Image.new("RGBA", (w, h), (*hex_rgb(bg, (0, 0, 0)), 255))
         top = (h - block_h) // 2
@@ -259,8 +299,9 @@ def text_card(path: Path, lines: list[str], size: tuple[int, int], font: str, fo
         d.rounded_rectangle((0, 0, w - 1, h - 1), radius=radius,
                             fill=(*hex_rgb(box, (0, 0, 0)), box_alpha))
     y = top
-    for line, lw, lh in zip(lines, widths, heights):
-        d.text(((w - lw) // 2, y), line, font=fnt, fill=(*hex_rgb(color), 255))
+    for line, (x0, y0, x1, y1), lh in zip(lines, bounds, heights):
+        d.text(((w - x0 - x1) // 2, y + (lh - y0 - y1) // 2), line, font=fnt,
+               fill=(*hex_rgb(color), 255))
         y += lh + spacing
     img.save(path)
     return path
@@ -277,49 +318,94 @@ def wrap(text: str, width: int = 18, max_lines: int = 6) -> list[str]:
 
 
 # ------------------------------------------------------------------ steps
-def normalize(src: Path, out: Path, cfg: dict) -> Media:
+def normalize(src: Path, out: Path, cfg: dict, *, final: bool = False) -> Media:
     m = probe(src)
-    if not m.width:
+    if not m.width or not m.height:
         raise MontageError("the file has no video")
     start = max(0.0, float(cfg.get("trim_start") or 0))
     end = max(0.0, float(cfg.get("trim_end") or 0))
     length = m.duration - start - end
     if m.duration and length < 1.0:
         raise MontageError("nothing left after trimming the start and the end")
+    if end and not m.duration:
+        raise MontageError("cannot trim the end of a video with unknown duration")
+    return normalize_span(src, out, cfg, m, start, length, final=final)
+
+
+def normalize_span(src: Path, out: Path, cfg: dict, m: Media, start: float, length: float,
+                   *, final: bool, focus: int = 50, mute: bool = False) -> Media:
+    """Encode an already validated time range, shared by presets and the clip editor."""
     args = []
     if start:
-        args += ["-ss", f"{start:.3f}"]
+        args += ["-ss", f"{start:.6f}"]
     args += ["-i", str(src)]
-    if not m.has_audio:
+    has_audio = m.has_audio and not mute
+    if not has_audio:
         args += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
     output_format = cfg.get("format", "vertical")
-    if output_format in ("vertical", "vertical_fill"):
-        fill_frame = output_format == "vertical_fill" or m.height / max(1, m.width) >= 1.7
-        if fill_frame or not cfg.get("blur_background", True):
-            vf = (f"[0:v]scale={VW}:{VH}:force_original_aspect_ratio="
-                  f"{'increase' if fill_frame else 'decrease'},"
-                  + (f"crop={VW}:{VH}" if fill_frame else f"pad={VW}:{VH}:(ow-iw)/2:(oh-ih)/2:black")
-                  + f",setsar=1,fps={FPS},format=yuv420p[v]")
+    # FFmpeg's force_original_aspect_ratio uses coded dimensions on older
+    # versions. Convert anamorphic footage to square pixels first. Bound the
+    # intermediate raster even if a file declares an extreme pixel ratio.
+    source = "[0:V:0]"
+    w, h = m.width, m.height
+    sar = m.sample_aspect_ratio
+    if sar != 1:
+        # Expand the stretched axis for ordinary ratios, retaining as
+        # much detail after rotating a phone video as before rotation.
+        if sar > 1:
+            w, h = w * min(sar, 2), h * min(1, 2 / sar)
         else:
-            vf = (f"[0:v]split[a][b];[a]scale={VW}:{VH}:force_original_aspect_ratio=increase,"
-                  f"crop={VW}:{VH},gblur=sigma=40,eq=brightness=-0.08[bg];"
-                  f"[b]scale={VW}:{VH}:force_original_aspect_ratio=decrease[fg];"
-                  f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,fps={FPS},format=yuv420p[v]")
+            w, h = w * min(1, 2 * sar), h * min(1 / sar, 2)
+        w, h = max(2, even(w)), max(2, even(h))
+        source += f"scale={w}:{h},setsar=1,"
+    if output_format in ("vertical", "vertical_fill"):
+        # Only fill mode may crop a tall phone recording. An exact 9:16
+        # source needs neither a blurred background nor padding.
+        fill_frame = output_format == "vertical_fill" or h * VW == w * VH
+        # Crop before scaling when filling the background. This avoids
+        # decoding a panoramic clip into an oversized off-screen raster.
+        crop_w = min(w, max(1, round(h * VW / VH)))
+        crop_h = min(h, max(1, round(w * VH / VW)))
+        # The editor uses the same 0–100% position as CSS object-position.
+        position = ""
+        if output_format == "vertical_fill" and focus != 50:
+            position = f":x={round((w - crop_w) * focus / 100)}:y={round((h - crop_h) * focus / 100)}"
+        fill = f"crop={crop_w}:{crop_h}{position}:exact=1,scale={VW}:{VH}"
+        fit = f"scale={VW}:{VH}:force_original_aspect_ratio=decrease"
+        if fill_frame or not cfg.get("blur_background", True):
+            geometry = fill if fill_frame else f"{fit},pad={VW}:{VH}:(ow-iw)/2:(oh-ih)/2:black"
+            vf = f"{source}{geometry},setsar=1,fps={FPS}:start_time=0,format=yuv420p[v]"
+        else:
+            vf = (f"{source}split[a][b];[a]{fill},gblur=sigma=40,eq=brightness=-0.08[bg];"
+                  f"[b]{fit}[fg];"
+                  f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,fps={FPS}:start_time=0,format=yuv420p[v]")
     else:
-        vf = f"[0:v]scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,fps={FPS},format=yuv420p[v]"
-    audio_in = "0:a" if m.has_audio else "1:a"
-    af = f"[{audio_in}]aresample=44100"
-    if cfg.get("loudnorm", True):
-        af += ",loudnorm=I=-14:TP=-1.5:LRA=11"
-    af += "[a]"
-    args += ["-filter_complex", f"{vf};{af}", "-map", "[v]", "-map", "[a]"]
-    args += ["-t", f"{length:.3f}"] if m.duration else ["-shortest"]
-    run([*args, *MID, str(out)])
-    return probe(out)
+        vf = f"{source}scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,fps={FPS}:start_time=0,format=yuv420p[v]"
+    audio_in = "0:a:0" if has_audio else "1:a:0"
+    # Preserve a delayed soundtrack, extend a short one with silence and
+    # stop at the last video frame, even if only the container has a length.
+    af = f"[{audio_in}]aresample=44100:async=1:first_pts=0"
+    if m.duration:
+        af += f",atrim=duration={length:.6f}"
+    if has_audio and cfg.get("loudnorm", True):
+        af += ",loudnorm=I=-14:TP=-1.5:LRA=11,asetpts=N/SR/TB"
+    af += ",apad[a]"
+    args += ["-filter_complex", f"{vf};{af}", "-map", "[v]", "-map", "[a]", "-shortest"]
+    if m.duration:
+        # Millisecond rounding can remove a whole final frame at 30 fps.
+        args += ["-t", f"{length:.6f}"]
+    run([*args, *(FINAL if final else MID), str(out)])
+    result = probe(out)
+    if not result.width or result.duration <= 0:
+        raise MontageError("no video frames left after trimming")
+    return result
 
 
 def cut(src: Path, out: Path, start: float, end: float) -> None:
-    run(["-ss", f"{start:.3f}", "-i", str(src), "-t", f"{end - start:.3f}", *MID, str(out)])
+    # Seek just before the shared frame boundary, never a fraction past
+    # it. Adjacent cuts then use the same frame and audio sample indices.
+    seek = math.floor(start * 1_000_000) / 1_000_000
+    run(["-ss", f"{seek:.6f}", "-i", str(src), "-t", f"{end - start:.6f}", *MID, str(out)])
 
 
 def _anim_overlay(anim: str, duration: float, position: str) -> tuple[str, str, str]:
@@ -352,6 +438,16 @@ def _anim_overlay(anim: str, duration: float, position: str) -> tuple[str, str, 
     return pre, fades, f"x='{x}':y='{y}'"
 
 
+def _image_input(path: str | Path, duration: float) -> list[str]:
+    # GIF has its own demuxer. image2's -loop/-framerate options fail on
+    # it, and forcing the frame rate would change the animation's timing.
+    if Path(path).suffix.lower() == ".gif":
+        options = ["-stream_loop", "-1", "-ignore_loop", "1"]
+    else:
+        options = ["-loop", "1", "-framerate", str(FPS)]
+    return [*options, "-t", f"{duration:.6f}", "-i", str(path)]
+
+
 def freeze_banner(src: Path, out: Path, at: float, cfg: dict, banner: Path | None,
                   banner_kind: str = "image", sound: Path | None = None,
                   m: Media | None = None) -> None:
@@ -362,8 +458,11 @@ def freeze_banner(src: Path, out: Path, at: float, cfg: dict, banner: Path | Non
     at = min(max(0.0, at), m.duration)
     tail = m.duration - at > 0.05
     frame = out.with_suffix(".frame.png")
-    if tail and m.duration - at > 0.4:
-        run(["-ss", f"{at:.3f}", "-i", str(src), "-frames:v", "1", str(frame)])
+    frame.unlink(missing_ok=True)
+    # Try one frame first. A keyframe seek near the end can yield nothing
+    # on variable-frame-rate inputs, so retain the last-second fallback.
+    seek = min(at, max(0.0, m.duration - 1 / FPS))
+    run(["-ss", f"{seek:.3f}", "-i", str(src), "-frames:v", "1", str(frame)])
     if not frame.exists():
         # the very end: read the last second and keep the last decoded frame
         run(["-sseof", "-1", "-i", str(src), "-update", "1", "-q:v", "2", str(frame)])
@@ -382,7 +481,7 @@ def freeze_banner(src: Path, out: Path, at: float, cfg: dict, banner: Path | Non
         if banner_kind == "video":
             args += ["-stream_loop", "-1", "-t", f"{dur:.3f}", "-i", str(banner)]
         else:
-            args += ["-loop", "1", "-framerate", str(FPS), "-t", f"{dur:.3f}", "-i", str(banner)]
+            args += _image_input(banner, dur)
     audio_mode = cfg.get("audio", "silence")
     if audio_mode == "asset" and sound is not None:
         idx_sound = 3 if banner is not None else 2
@@ -399,9 +498,13 @@ def freeze_banner(src: Path, out: Path, at: float, cfg: dict, banner: Path | Non
         parts.append("[fz0]null[fz1]")
     if idx_banner is not None:
         _pre, fades, xy = _anim_overlay(anim, dur, cfg.get("position", "center"))
-        bw = even(W * scale)
-        parts.append(f"[{idx_banner}:v]scale={bw}:-2,setsar=1,fps={FPS},format=yuva420p{fades}[bn]")
-        parts.append(f"[fz1][bn]overlay={xy}:eval=frame:shortest=1,format=yuv420p,"
+        bw = max(2, even(W * scale))
+        bh = max(2, even(H * (0.76 if cfg.get("position") in ("top", "bottom") else 1)))
+        parts.append(f"[{idx_banner}:v]scale={bw}:{bh}:force_original_aspect_ratio=decrease:"
+                     f"force_divisible_by=2,setsar=1,fps={FPS},format=yuva420p{fades}[bn]")
+        # The still frame determines the pause length. A low-frame-rate
+        # overlay can have its last timestamp well before the requested end.
+        parts.append(f"[fz1][bn]overlay={xy}:eval=frame:eof_action=repeat,format=yuv420p,"
                      f"trim=0:{dur:.3f},setpts=PTS-STARTPTS[v2]")
     else:
         parts.append(f"[fz1]format=yuv420p,trim=0:{dur:.3f},setpts=PTS-STARTPTS[v2]")
@@ -438,20 +541,22 @@ def overlays(src: Path, out: Path, logo: dict | None, label: Path | None,
     parts = []
     n = 1
     if logo:
-        args += ["-loop", "1", "-i", str(logo["path"])]
-        lw = even(W * min(0.6, max(0.04, float(logo.get("scale") or 0.18))))
-        mg = int(logo.get("margin") or 48)
+        args += _image_input(logo["path"], m.duration)
+        lw = max(2, even(W * min(0.6, max(0.04, float(logo.get("scale") or 0.18)))))
+        mg = min(max(0, int(logo.get("margin", 48) or 0)), min(W, m.height) // 5)
+        lh = max(2, even(m.height - 2 * mg))
         op = min(1.0, max(0.05, float(logo.get("opacity") or 0.9)))
         pos = {"tl": f"{mg}:{mg}", "tr": f"W-w-{mg}:{mg}",
                "bl": f"{mg}:H-h-{mg}", "br": f"W-w-{mg}:H-h-{mg}"}.get(logo.get("corner", "tr"),
                                                                      f"W-w-{mg}:{mg}")
-        parts.append(f"[{n}:v]scale={lw}:-2,format=rgba,colorchannelmixer=aa={op:.2f}[lg]")
-        parts.append(f"{chain}[lg]overlay={pos}:shortest=1[o{n}]")
+        parts.append(f"[{n}:v]scale={lw}:{lh}:force_original_aspect_ratio=decrease,"
+                     f"format=rgba,colorchannelmixer=aa={op:.2f}[lg]")
+        parts.append(f"{chain}[lg]overlay={pos}:eof_action=repeat[o{n}]")
         chain = f"[o{n}]"
         n += 1
     if label:
         args += ["-loop", "1", "-i", str(label)]
-        y = "H*0.1" if label_position != "bottom" else "H*0.82"
+        y = "H*0.1" if label_position != "bottom" else "min(H*0.82\\,H*0.93-h)"
         secs = max(0.5, float(label_seconds or 3))
         parts.append(f"[{n}:v]format=rgba,fade=t=out:st={max(0.0, secs - 0.3):.2f}:d=0.3:alpha=1[lb]")
         parts.append(f"{chain}[lb]overlay=(W-w)/2:{y}:shortest=1:enable='lt(t,{secs:.2f})'[o{n}]")
@@ -462,7 +567,7 @@ def overlays(src: Path, out: Path, logo: dict | None, label: Path | None,
         return
     parts.append(f"{chain}format=yuv420p[v]")
     run([*args, "-filter_complex", ";".join(parts), "-map", "[v]", "-map", "0:a",
-         "-t", f"{m.duration:.3f}", *MID, str(out)])
+         "-t", f"{m.duration:.6f}", *MID, str(out)])
 
 
 def intro_card(out: Path, title: str, cfg: dict, size: tuple[int, int], voice: Path | None) -> Path:
@@ -533,13 +638,14 @@ class Output:
 
 def render(src: Path, work: Path, settings: dict | None, *, title: str = "",
            assets: dict[int, dict] | None = None, seed: int = 0,
-           progress=None, transcriber=None, tts=None) -> list[Output]:
+           progress=None, transcriber=None, tts=None, first_part_only: bool = False) -> list[Output]:
     """
     Make the finished clips from one source file.
       assets       {asset_id: {"path", "kind"}} used by the preset
       transcriber  callable(path) -> [(start, end, word), ...] for subtitles
       tts          callable(text, out_path) -> Path | None for the intro voice
       progress     callable(text) for status lines
+      first_part_only  preview the real first cut and label, without processing later parts
     """
     cfg = merged(settings)
     assets = assets or {}
@@ -553,8 +659,24 @@ def render(src: Path, work: Path, settings: dict | None, *, title: str = "",
         return None, ""
 
     say("normalize")
+    if not any(isinstance(section, dict) and section.get("enabled") for section in cfg.values()):
+        target = work / "final_1.mp4"
+        media = normalize(src, target, cfg, final=True)
+        say("part 1/1")
+        return [Output(target, 1, 1, media.duration)]
+
     norm = work / "norm.mp4"
     m = normalize(src, norm, cfg)
+
+    pcfg = cfg["parts"]
+    if pcfg.get("enabled"):
+        spans = split_points(m.duration, pcfg.get("length", 60), pcfg.get("min_last", 15))
+        # The normalized stream is CFR. Round shared boundaries to frames,
+        # rather than rounding each part's start and duration independently.
+        spans = [(round(a * FPS) / FPS, round(b * FPS) / FPS) for a, b in spans]
+    else:
+        spans = [(0.0, m.duration)]
+    total = len(spans)
 
     base = norm
     sub = cfg["subtitles"]
@@ -564,19 +686,17 @@ def render(src: Path, work: Path, settings: dict | None, *, title: str = "",
         words = transcriber(norm)
         if words:
             ass = work / "subs.ass"
-            subs.write_ass(ass, words, (m.width, m.height), sub)
+            subs.write_ass(ass, words, (m.width, m.height), sub,
+                           breaks=tuple(start for start, _ in spans[1:]))
             subbed = work / "subbed.mp4"
             fonts = Path(font_path()).parent if font_path() else None
             vf = f"subtitles=filename={esc(ass)}" + (f":fontsdir={esc(fonts)}" if fonts else "")
             run(["-i", str(norm), "-vf", vf, "-map", "0:v", "-map", "0:a", *MID, str(subbed)])
+            norm.unlink()
             base = subbed
 
-    pcfg = cfg["parts"]
-    if pcfg.get("enabled"):
-        spans = split_points(m.duration, pcfg.get("length", 60), pcfg.get("min_last", 15))
-    else:
-        spans = [(0.0, m.duration)]
-    total = len(spans)
+    if first_part_only:
+        spans = spans[:1]
     outputs: list[Output] = []
     voice = None
     icfg = cfg["intro"]
@@ -587,13 +707,20 @@ def render(src: Path, work: Path, settings: dict | None, *, title: str = "",
         except Exception:  # noqa: BLE001 — no voice is better than no clip
             voice = None
 
+    def advance(previous: Path, result: Path) -> tuple[Path, Media]:
+        # Each intermediate can be much larger than the final clip. Release
+        # it as soon as its successor is complete, including between parts.
+        previous.unlink()
+        return result, probe(result)
+
     for i, (a, b) in enumerate(spans, start=1):
         say(f"part {i}/{total}")
-        cur = work / f"p{i}.mp4"
+        cur = base
         if total > 1:
+            cur = work / f"p{i}.mp4"
             cut(base, cur, a, b)
-        else:
-            shutil.copyfile(base, cur)
+            if i == len(spans):
+                base.unlink()
         pm = probe(cur)
 
         bcfg = cfg["banner"]
@@ -604,7 +731,7 @@ def render(src: Path, work: Path, settings: dict | None, *, title: str = "",
             nxt = work / f"p{i}_banner.mp4"
             freeze_banner(cur, nxt, banner_moment(bcfg, pm.duration, seed + i), bcfg,
                           bpath, bkind, spath, pm)
-            cur, pm = nxt, probe(nxt)
+            cur, pm = advance(cur, nxt)
 
         lcfg = cfg["logo"]
         lpath, _ = asset(lcfg.get("asset_id"))
@@ -619,20 +746,23 @@ def render(src: Path, work: Path, settings: dict | None, *, title: str = "",
             logo = dict(lcfg, path=lpath) if (lcfg.get("enabled") and lpath is not None) else None
             overlays(cur, nxt, logo, label, pcfg.get("label_seconds", 3),
                      pcfg.get("label_position", "top"), pm)
-            cur, pm = nxt, probe(nxt)
+            if label:
+                label.unlink()
+            cur, pm = advance(cur, nxt)
 
         ecfg = cfg["end"]
         epath, ekind = asset(ecfg.get("asset_id"))
         if ecfg.get("enabled") and epath is not None and (ecfg.get("every_part", True) or i == total):
             nxt = work / f"p{i}_end.mp4"
             freeze_banner(cur, nxt, pm.duration, dict(ecfg, audio="silence"), epath, ekind, None, pm)
-            cur, pm = nxt, probe(nxt)
+            cur, pm = advance(cur, nxt)
 
         if icfg.get("enabled") and (icfg.get("every_part", True) or i == 1):
             card = intro_card(work / f"p{i}_intro.mp4", title, icfg, (pm.width, pm.height), voice)
             nxt = work / f"p{i}_with_intro.mp4"
             concat([card, cur], nxt)
-            cur, pm = nxt, probe(nxt)
+            card.unlink()
+            cur, pm = advance(cur, nxt)
 
         ucfg = cfg["unique"]
         if ucfg.get("enabled"):
@@ -646,6 +776,7 @@ def render(src: Path, work: Path, settings: dict | None, *, title: str = "",
 
         final = work / f"final_{i}.mp4"
         finalize(cur, final)
-        outputs.append(Output(final, i, total, probe(final).duration,
+        _, media = advance(cur, final)
+        outputs.append(Output(final, i, total, media.duration,
                               int(banner_id or 0) if bcfg.get("enabled") and bpath is not None else 0))
     return outputs

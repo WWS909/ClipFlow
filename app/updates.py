@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 from pathlib import Path
 
 import httpx
@@ -71,8 +72,8 @@ def _raw(path: str) -> str:
                "X-GitHub-Api-Version": "2022-11-28"}
     if env.github_token:
         headers["Authorization"] = "Bearer " + env.github_token
-    r = httpx.get(f"https://api.github.com/repos/{slug}/contents/{path}?ref={env.github_branch}",
-                  headers=headers, timeout=15, follow_redirects=True)
+    r = httpx.get(f"https://api.github.com/repos/{slug}/contents/{path}",
+                  params={"ref": env.github_branch}, headers=headers, timeout=15, follow_redirects=True)
     if r.status_code != 200:
         raise RuntimeError(f"GitHub: HTTP {r.status_code}")
     return r.text[:200_000]
@@ -87,7 +88,11 @@ def info(db: Session) -> dict:
         d = json.loads(core.get(db, "update_info") or "{}")
     except ValueError:
         d = {}
-    return d if isinstance(d, dict) else {}
+    if not isinstance(d, dict):
+        return {}
+    if d.get("repo", env.github_repo) != env.github_repo or d.get("branch", env.github_branch) != env.github_branch:
+        return {}
+    return d
 
 
 def read_status() -> dict | None:
@@ -117,12 +122,16 @@ def view(db: Session) -> dict:
 def check(db: Session, tell: bool = True) -> dict:
     cur = version()
     d = info(db)
-    d.update(checked_at=now(), error="")
+    d.update(checked_at=now(), error="", repo=env.github_repo, branch=env.github_branch)
     try:
         latest = _raw("VERSION").strip()
         if not SEMVER.match(latest):
             raise RuntimeError("bad VERSION on GitHub")
-        d["latest"] = latest
+        if latest != d.get("latest") or cur != d.get("current"):
+            # A missing translated changelog must not show notes from another release.
+            d.pop("notes_ru", None)
+            d.pop("notes_en", None)
+        d.update(latest=latest, current=cur)
         if newer(latest, cur):
             for code, name in (("ru", "CHANGELOG.md"), ("en", "CHANGELOG.en.md")):
                 try:
@@ -149,10 +158,20 @@ def request(db: Session, who: str) -> dict:
     if st and st.get("state") == "running" and now() - int(st.get("at") or 0) < 1800:
         raise ValueError("an update is already running")
     v = view(db)
-    tmp = _file(REQUEST + ".tmp")
-    tmp.write_text(json.dumps({"at": now(), "by": who, "from": v["current"],
-                               "to": v["latest"] or v["current"]}), encoding="utf-8")
-    os.replace(tmp, _file(REQUEST))
+    # Signal systemd only after writing. A second click must not replace an
+    # already queued request or race over a shared temporary filename.
+    with tempfile.NamedTemporaryFile(dir=env.data_dir, prefix=".update-", mode="w",
+                                     encoding="utf-8", delete=False) as temp:
+        tmp = Path(temp.name)
+        try:
+            json.dump({"at": now(), "by": who, "from": v["current"],
+                       "to": v["latest"] or v["current"]}, temp)
+            temp.flush()
+            os.link(tmp, _file(REQUEST))
+        except FileExistsError:
+            raise ValueError("an update is already queued") from None
+        finally:
+            tmp.unlink(missing_ok=True)
     core.event(db, f"Update requested by {who}", "warn")
     return view(db)
 

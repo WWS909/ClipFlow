@@ -40,7 +40,7 @@ class Profile(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(80), default="")
     color: Mapped[str] = mapped_column(String(9), default="#d4ff3a")
-    group_id: Mapped[int] = mapped_column(Integer, default=0)       # own forum group, 0 = the common one
+    group_id: Mapped[int] = mapped_column(BigInteger, default=0)       # own forum group, 0 = the common one
     errors_topic: Mapped[int] = mapped_column(Integer, default=0)
     logs_topic: Mapped[int] = mapped_column(Integer, default=0)       # "Logs" topic for info/ok events
     hashtags: Mapped[str] = mapped_column(String(500), default="")  # default for new channels
@@ -164,6 +164,8 @@ class Item(Base):
     error: Mapped[str] = mapped_column(Text, default="")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     retry_at: Mapped[int] = mapped_column(Integer, default=0)
+    # Failed preparation or upload extends retention without changing the next retry.
+    last_attempt_at: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[int] = mapped_column(Integer, default=now)
 
     clips = relationship("Clip", back_populates="item", cascade="all, delete-orphan",
@@ -214,6 +216,9 @@ class Post(Base):
     # approval -> scheduled -> publishing -> published | draft | failed | skipped
     status: Mapped[str] = mapped_column(String(16), default="scheduled", index=True)
     scheduled_at: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    # A user explicitly chose "Now". An interrupted job must not reuse that
+    # choice hours later, outside the channel's publication windows.
+    immediate_until: Mapped[int] = mapped_column(Integer, default=0)
     published_at: Mapped[int] = mapped_column(Integer, default=0)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str] = mapped_column(Text, default="")
@@ -230,11 +235,13 @@ class Post(Base):
     views: Mapped[int] = mapped_column(Integer, default=0)
     likes: Mapped[int] = mapped_column(Integer, default=0)
     comments: Mapped[int] = mapped_column(Integer, default=0)
+    # Bit 1 = views, 2 = likes, 4 = comments. A measured zero is meaningful.
+    metrics_known: Mapped[int] = mapped_column(Integer, default=0)
     # A failed fetch has its own timestamp. A zero view count needs a real observation.
     stats_attempt_at: Mapped[int] = mapped_column(Integer, default=0)
     day_views: Mapped[int] = mapped_column(Integer, default=-1)
     stats_at: Mapped[int] = mapped_column(Integer, default=0)
-    tg_chat: Mapped[int] = mapped_column(Integer, default=0)      # the approval message
+    tg_chat: Mapped[int] = mapped_column(BigInteger, default=0)      # the approval message
     tg_message: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[int] = mapped_column(Integer, default=now)
 
@@ -244,7 +251,7 @@ class Post(Base):
 
 class Member(Base):
     __tablename__ = "members"
-    tg_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tg_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     name: Mapped[str] = mapped_column(String(120), default="")
     role: Mapped[str] = mapped_column(String(16), default="editor")  # admin | editor | viewer
     profiles: Mapped[list] = mapped_column(JSON, default=list)       # [] = every profile
@@ -259,3 +266,18 @@ class Event(Base):
     channel_id: Mapped[int] = mapped_column(Integer, default=0)
     post_id: Mapped[int] = mapped_column(Integer, default=0)
     text: Mapped[str] = mapped_column(Text, default="")
+
+
+class ClipExport(Base):
+    """A private edit of a finished clip. Never a publication or queue destination."""
+    __tablename__ = "clip_exports"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    clip_id: Mapped[int] = mapped_column(ForeignKey("clips.id", ondelete="CASCADE"), index=True)
+    editor_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    settings: Mapped[dict] = mapped_column(JSON)
+    source_stamp: Mapped[str] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)
+    error: Mapped[str] = mapped_column(String(24), default="")
+    info: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[int] = mapped_column(Integer, default=now)
+    expires_at: Mapped[int] = mapped_column(Integer, index=True)

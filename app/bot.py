@@ -10,12 +10,13 @@ import re
 import secrets
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request
 from sqlalchemy import func, select
 
-from . import auth, core, direct, pipeline, safety, tg
+from . import auth, core, direct, pipeline, safety, tg, video_links
 from .config import settings as env
 from .db import SessionLocal
 from . import profiles
@@ -28,7 +29,7 @@ _pending_files: dict[str, dict] = {}          # token -> file waiting for a chan
 _edit_prompts: dict[tuple[int, int], int] = {}  # (chat, prompt message) -> clip id
 _lock = threading.Lock()
 PENDING_TTL = 3600
-VIDEO_LINK = re.compile(r"https?://(?:www\.|m\.|vm\.)?(?:youtube\.com|youtu\.be|tiktok\.com)/\S+")
+PAGE_SIZE = 12
 
 
 @router.post("/api/bot/webhook")
@@ -113,15 +114,15 @@ def on_message(msg: dict) -> None:
             return
         if auth.allowed(role, "editor"):
             video = msg.get("video")
-            url = VIDEO_LINK.search(msg.get("text") or "")
-            if video or url:
+            urls = video_links.from_message(msg.get("text") or "")
+            if video or any(video_links.parse(u) for u in urls):
                 with SessionLocal() as db:
                     ids = forum_profiles(db, chat["id"], uid, role)
                 if ids:
                     if video:
                         on_video(msg, video, lang, ids)
                     else:
-                        on_link(msg, url.group(0), lang, ids)
+                        on_links(msg, urls, lang, ids)
         return
 
     if chat.get("type") != "private":
@@ -191,9 +192,9 @@ def on_message(msg: dict) -> None:
             core.event(db, ("Paused" if cmd == "pause" else "Resumed") + f" from the bot by {uid}", "warn")
         tg.send(chat["id"], core.t(lang, "paused_on" if cmd == "pause" else "paused_off"))
         return
-    url = VIDEO_LINK.search(msg.get("text") or "")
-    if url and auth.allowed(role, "editor"):
-        on_link(msg, url.group(0), lang)
+    urls = video_links.from_message(msg.get("text") or "")
+    if urls and auth.allowed(role, "editor"):
+        on_links(msg, urls, lang)
         return
     tg.send(chat["id"], core.t(lang, "unknown"),
             markup=tg.open_button(core.t(lang, "open")) if env.https else None)
@@ -206,7 +207,16 @@ def on_video(msg: dict, video: dict, lang: str, ids: list[int] | None = None) ->
     if size > limit * 1024 * 1024:
         tg.send(chat_id, core.t(lang, "too_big", mb=limit))
         return
+    offer_input(msg, lang, ids, {"file_id": video["file_id"], "name": video.get("file_name") or "video.mp4",
+                                 "caption": msg.get("caption") or ""}, core.t(lang, "manual_pick"))
+
+
+def offer_input(msg: dict, lang: str, ids: list[int] | None, payload: dict, prompt: str) -> None:
+    chat_id = msg["chat"]["id"]
+    uid = int(msg["from"]["id"])
     with SessionLocal() as db:
+        if ids is None:
+            ids = profiles.allowed_ids(db, uid, auth.role_of(uid))
         channels = input_channels(db, msg, ids)
     if not channels:
         tg.send(chat_id, core.t(lang, "manual_no_channels"), thread=msg.get("message_thread_id", 0))
@@ -216,13 +226,51 @@ def on_video(msg: dict, video: dict, lang: str, ids: list[int] | None = None) ->
         now_ = time.time()
         for k in [k for k, v in _pending_files.items() if now_ - v["at"] > PENDING_TTL]:
             _pending_files.pop(k, None)
-        _pending_files[token] = {"file_id": video["file_id"], "name": video.get("file_name") or "video.mp4",
-                                 "caption": msg.get("caption") or "", "at": now_, "chat": chat_id,
-                                 "targets": {ch.id for ch in channels[:12]}}
-    rows = [[{"text": ch.name[:40] or f"#{ch.id}", "callback_data": f"mv:{ch.id}:{token}"}]
-            for ch in channels[:12]]
-    tg.send(chat_id, core.t(lang, "manual_pick"), markup={"inline_keyboard": rows},
+        _pending_files[token] = {**payload, "at": now_, "chat": chat_id, "sender": uid,
+                                 "targets": {ch.id for ch in channels}}
+    tg.send(chat_id, prompt, markup=channel_buttons(channels, token, 0),
             thread=msg.get("message_thread_id", 0), reply_to=msg.get("message_id", 0))
+
+
+def channel_buttons(channels, token: str, page: int) -> dict:
+    start = page * PAGE_SIZE
+    names = Counter(c.name[:40] for c in channels)
+    rows = []
+    for ch in channels[start:start + PAGE_SIZE]:
+        label = ch.name[:40]
+        if not label or names[label] > 1:
+            label = f"{label} #{ch.id}".strip()
+        if not ch.targets:
+            label += " ⚠"
+        rows.append([{"text": label, "callback_data": f"mv:{ch.id}:{token}"}])
+    arrows = []
+    if page:
+        arrows.append({"text": "←", "callback_data": f"mp:{page - 1}:{token}"})
+    if start + PAGE_SIZE < len(channels):
+        arrows.append({"text": "→", "callback_data": f"mp:{page + 1}:{token}"})
+    if arrows:
+        rows.append(arrows)
+    return {"inline_keyboard": rows}
+
+
+def input_page(cq: dict, token: str, page: int, lang: str, uid: int, role: str) -> None:
+    msg = cq.get("message") or {}
+    chat_id = (msg.get("chat") or {}).get("id", 0)
+    with _lock:
+        pending = _pending_files.get(token)
+    if not pending or time.time() - pending["at"] > PENDING_TTL:
+        tg.answer(cq["id"], "—")
+        return
+    if pending["chat"] != chat_id or pending["sender"] != uid:
+        tg.answer(cq["id"], core.t(lang, "no_rights"), alert=True)
+        return
+    with SessionLocal() as db:
+        ids = forum_profiles(db, chat_id, uid, role) if chat_id < 0 else profiles.allowed_ids(db, uid, role)
+        channels = [c for c in input_channels(db, msg, ids) if c.id in pending["targets"]]
+    tg.answer(cq["id"])
+    if channels:
+        page = min(page, (len(channels) - 1) // PAGE_SIZE)
+        tg.edit_markup(chat_id, msg.get("message_id", 0), channel_buttons(channels, token, page))
 
 
 def status_text(lang: str, ids: list[int] | None = None, channel_id: int | None = None) -> str:
@@ -246,21 +294,17 @@ def status_text(lang: str, ids: list[int] | None = None, channel_id: int | None 
         ("\n" + core.t(lang, "paused_on") if paused else "")
 
 
-def on_link(msg: dict, url: str, lang: str, ids: list[int] | None = None) -> None:
-    chat_id = msg["chat"]["id"]
-    with SessionLocal() as db:
-        channels = input_channels(db, msg, ids)
-    if not channels:
-        tg.send(chat_id, core.t(lang, "manual_no_channels"), thread=msg.get("message_thread_id", 0))
+def on_links(msg: dict, urls: list[str], lang: str, ids: list[int] | None = None) -> None:
+    if len(urls) > video_links.LIMIT:
+        tg.send(msg["chat"]["id"], core.t(lang, "links_limit", limit=video_links.LIMIT),
+                thread=msg.get("message_thread_id", 0))
         return
-    token = secrets.token_urlsafe(6)
-    with _lock:
-        _pending_files[token] = {"url": url, "at": time.time(), "chat": chat_id, "name": "", "caption": "",
-                                 "targets": {ch.id for ch in channels[:12]}}
-    rows = [[{"text": ch.name[:40] or f"#{ch.id}", "callback_data": f"mv:{ch.id}:{token}"}]
-            for ch in channels[:12]]
-    tg.send(chat_id, core.t(lang, "manual_pick"), markup={"inline_keyboard": rows},
-            thread=msg.get("message_thread_id", 0), reply_to=msg.get("message_id", 0))
+    unique = {link.vid for url in urls if (link := video_links.parse(url))}
+    if not unique:
+        tg.send(msg["chat"]["id"], core.t(lang, "links_invalid"), thread=msg.get("message_thread_id", 0))
+        return
+    prompt = core.t(lang, "links_pick", n=len(unique), skipped=len(urls) - len(unique))
+    offer_input(msg, lang, ids, {"urls": urls}, prompt)
 
 
 def on_caption_reply(msg: dict, role: str, lang: str) -> None:
@@ -396,9 +440,14 @@ def on_callback(cq: dict) -> None:
             bind_group(db, chat_id, int(rest or 0), (msg.get("chat") or {}).get("title", ""))
         forum_menu(msg, uid, role, lang, "menu", callback=cq["id"], connected=True)
         return
-    if kind == "mv":
-        channel_id, _, token = rest.partition(":")
-        take_manual(cq, int(channel_id), token, lang)
+    if kind in ("mv", "mp"):
+        number, _, token = rest.partition(":")
+        if not number.isdecimal() or len(number) > 10:
+            tg.answer(cq["id"])
+        elif kind == "mp":
+            input_page(cq, token, int(number), lang, uid, role)
+        else:
+            take_manual(cq, int(number), token, lang)
         return
     try:
         target = int(rest)
@@ -425,7 +474,9 @@ def on_callback(cq: dict) -> None:
                 return
         if kind in ("ap", "an"):
             posts = pipeline.approve_clip(db, target, at_once=(kind == "an"))
-            if posts:
+            if pipeline.awaiting_approval(db, target):
+                tg.answer(cq["id"], core.t(lang, "approval_wait"), alert=True)
+            elif posts:
                 when = core.fmt_time(min(p.scheduled_at for p in posts), db)
                 tg.answer(cq["id"], core.t(lang, "approved", when=when))
                 _mark(msg, chat_id, core.t(lang, "approved", when=when))
@@ -491,11 +542,23 @@ def take_manual(cq: dict, channel_id: int, token: str, lang: str) -> None:
                 tg.answer(cq["id"], "—")
                 return
         tg.answer(cq["id"])
-        if pending.get("url"):
-            pipeline.add_url(db, ch, pending["url"])
-            tg.call("editMessageText", {"chat_id": pending["chat"], "message_id": msg.get("message_id", 0),
-                                        "text": core.t(lang, "manual_added", channel=E(ch.name)),
-                                        "parse_mode": "HTML"})
+        if pending.get("urls"):
+            try:
+                rows = video_links.batch(db, ch.id, pending["urls"], save=True)
+            except Exception:
+                with _lock:
+                    _pending_files[token] = pending
+                tg.send(chat_id, core.t(lang, "links_retry"), thread=msg.get("message_thread_id", 0))
+                raise
+            counts = [r["status"] for r in rows]
+            text = core.t(lang, "links_result", channel=E(ch.name), added=counts.count("added"),
+                          repeats=counts.count("repeat") + counts.count("exists"), bad=counts.count("invalid"))
+            if not ch.targets:
+                text += "\n" + core.t(lang, "choose_target")
+            result = tg.call("editMessageText", {"chat_id": chat_id, "message_id": msg.get("message_id", 0),
+                                                 "text": text, "parse_mode": "HTML"})
+            if not result.get("ok"):
+                tg.send(chat_id, text, thread=msg.get("message_thread_id", 0))
             return
         tmp = core.media_dir("incoming") / f"tg_{token}{Path(pending['name']).suffix or '.mp4'}"
         path = tg.file_bytes(pending["file_id"], tmp,
@@ -536,7 +599,7 @@ def input_channels(db, msg: dict, ids: list[int] | None):
     if ids is not None and thread > 1:
         channels = db.scalars(q.where(Channel.topic_id == thread)).all()
         return channels
-    return db.scalars(q.order_by(Channel.id).limit(12)).all()
+    return db.scalars(q.order_by(Channel.id)).all()
 
 
 def forum_menu(msg: dict, uid: int, role: str, lang: str, action: str, *,

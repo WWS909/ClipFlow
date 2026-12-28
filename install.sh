@@ -63,6 +63,21 @@ banner() {
 
 compose() { (cd "$DIR" && docker compose "$@"); }
 env_get() { grep -E "^$1=" "$DIR/.env" 2>/dev/null | tail -1 | cut -d= -f2- || true; }
+env_value() {
+  local value
+  value=$(env_get "$1")
+  case "$value" in
+    \"*\"|\'*\') value=${value:1:${#value}-2} ;;
+  esac
+  printf '%s' "$value"
+}
+# The systemd updater runs outside Compose. Keep its branch in sync with the app.
+if [ -f "$DIR/.env" ]; then
+  saved_branch=$(env_value GITHUB_BRANCH)
+  saved_repo=$(env_value GITHUB_REPO)
+  BRANCH=${RELAY_BRANCH:-${saved_branch:-$BRANCH}}
+  GITHUB_REPO=${RELAY_GITHUB_REPO:-${saved_repo:-$GITHUB_REPO}}
+fi
 set_env() {  # set_env KEY VALUE
   local k=$1 v=$2
   touch "$DIR/.env"
@@ -85,13 +100,15 @@ install_docker() {
 fetch_code() {
   command -v git >/dev/null 2>&1 || { apt-get update -qq >>"$LOG" 2>&1; apt-get install -y -qq git curl >>"$LOG" 2>&1; }
   if [ -d "$DIR/.git" ]; then
-    git -C "$DIR" fetch -q origin "$BRANCH" >>"$LOG" 2>&1 && git -C "$DIR" reset -q --hard "origin/$BRANCH" >>"$LOG" 2>&1
+    # This function is also called from an if, where Bash suppresses errexit.
+    git -C "$DIR" fetch -q origin "$BRANCH" >>"$LOG" 2>&1 || return 1
+    git -C "$DIR" reset -q --hard FETCH_HEAD >>"$LOG" 2>&1 || return 1
   elif [ -f "$DIR/docker-compose.yml" ]; then
     info "$(t "Код уже на месте" "Code is already in place")"
   else
     git clone -q --depth 1 -b "$BRANCH" "$REPO_URL" "$DIR" >>"$LOG" 2>&1 || die "$(t "Не скачался код с GitHub" "Could not fetch the code from GitHub")"
   fi
-  chmod +x "$DIR/install.sh"
+  chmod +x "$DIR/install.sh" || return 1
   ok "$(t "Код" "Code"): $DIR ($(cat "$DIR/VERSION" 2>/dev/null || echo ?))"
 }
 
@@ -131,7 +148,13 @@ questions() {
     [ -n "$DOMAIN" ] || die "$(t "Нужен домен" "A domain is needed")"
   fi
   step "4/4" "$(t "Дополнительно" "Extras")"
-  [ -n "$TZ_SET" ] || ask TZ_SET "$(t "Часовой пояс расписания" "Schedule time zone")" "$(env_get TZ || true)"
+  if [ "$ASSUME_YES" = 1 ]; then
+    TZ_SET=${TZ_SET:-$(env_get TZ)}
+    WHISPER=${WHISPER:-$(env_get INSTALL_WHISPER)}
+    WHISPER=${WHISPER:-0}
+  else
+    [ -n "$TZ_SET" ] || ask TZ_SET "$(t "Часовой пояс расписания" "Schedule time zone")" "$(env_get TZ || true)"
+  fi
   TZ_SET=${TZ_SET:-Europe/Moscow}
   if [ -z "$WHISPER" ]; then
     local w; ask w "$(t "Ставить субтитры (распознавание речи, +1 ГБ, нужно 2+ ГБ памяти)? y/N" "Install subtitles (speech recognition, +1 GB, needs 2+ GB RAM)? y/N")" n
@@ -148,6 +171,7 @@ write_env() {
   set_env TZ "$TZ_SET"
   set_env INSTALL_WHISPER "$WHISPER"
   set_env GITHUB_REPO "$GITHUB_REPO"
+  set_env GITHUB_BRANCH "$BRANCH"
   case "$ADDR" in
     tunnel) set_env COMPOSE_PROFILES tunnel; set_env TUNNEL_METRICS_URL "http://tunnel:2000"; set_env PUBLIC_URL ""; set_env DOMAIN "" ;;
     domain) set_env COMPOSE_PROFILES caddy; set_env TUNNEL_METRICS_URL ""; set_env DOMAIN "$DOMAIN"; set_env PUBLIC_URL "https://$DOMAIN" ;;
@@ -159,9 +183,15 @@ write_env() {
 tunnel_url() { compose logs --no-color tunnel 2>/dev/null | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | tail -1 || true; }
 
 wait_healthy() {
-  local port; port=$(env_get LOCAL_PORT); port=${port:-8090}
+  local port response expected
+  port=$(env_value LOCAL_PORT); port=${port:-8090}
+  expected=$(cat "$DIR/VERSION") || return 1
+  [[ $expected =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]] || return 1
   for _ in $(seq 1 90); do
-    curl -fsS --max-time 3 "http://127.0.0.1:$port/health" >/dev/null 2>&1 && return 0
+    if response=$(curl -fsS --max-time 3 "http://127.0.0.1:$port/health" 2>/dev/null); then
+      response=${response//[[:space:]]/}
+      [[ $response == *'"ok":true'* && $response == *"\"version\":\"$expected\""* ]] && return 0
+    fi
     sleep 2
   done
   return 1
@@ -189,12 +219,15 @@ EOF
 Description=ClipFlow: update from GitHub
 [Service]
 Type=oneshot
-ExecStart=$DIR/install.sh update --from-app
+ExecStart="$DIR/install.sh" update --from-app
 EOF
-  systemctl daemon-reload >>"$LOG" 2>&1 || true
-  systemctl enable --now "$UPDATER.path" >>"$LOG" 2>&1 || true
-  printf '{"installed": %s}\n' "$(date +%s)" > "$DIR/data/updater.json"
   ln -sf "$DIR/install.sh" "$BIN_LINK"
+  if ! systemctl daemon-reload >>"$LOG" 2>&1 || ! systemctl enable --now "$UPDATER.path" >>"$LOG" 2>&1; then
+    rm -f "$DIR/data/updater.json"
+    warn "$(t "Обновление из приложения недоступно. Используй shortsrelay update." "In-app updates unavailable. Use shortsrelay update.")"
+    return
+  fi
+  printf '{"installed": %s}\n' "$(date +%s)" > "$DIR/data/updater.json"
   ok "$(t "Команда shortsrelay и обновление из приложения" "The shortsrelay command and updating from the app")"
 }
 
@@ -228,39 +261,102 @@ cmd_install() {
   show_address
 }
 
-status_file() { printf '{"state":"%s","from":"%s","to":"%s","at":%s,"reason":"%s"}\n' "$1" "$2" "$3" "$(date +%s)" "${4:-}" > "$DIR/data/update.status"; }
+status_file() {
+  local tmp
+  tmp=$(mktemp "$DIR/data/.update-status.XXXXXXXX")
+  printf '{"state":"%s","from":"%s","to":"%s","at":%s,"reason":"%s"}\n' "$1" "$2" "$3" "$(date +%s)" "${4:-}" > "$tmp"
+  chmod 644 "$tmp"
+  mv -f "$tmp" "$DIR/data/update.status"
+}
 
 cmd_update() {
   need_root
   local from to backup
   from=$(cat "$DIR/VERSION" 2>/dev/null || echo 0.0.0)
-  rm -f "$DIR/data/update.request"
+  [[ $from =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]] || from=0.0.0
   status_file running "$from" ""
-  backup=$(cmd_backup quiet) || true
-  info "$(t "Копия базы:" "Backup:") ${backup:-—}"
+  rm -f "$DIR/data/update.request"
+  if ! backup=$(cmd_backup quiet); then
+    status_file failed "$from" "" "backup"
+    die "$(t "Не удалось создать резервную копию. Код не изменён." "Backup failed. The installed code is unchanged.")"
+  fi
+  info "$(t "Резервная копия:" "Backup:") $backup"
   local prev; prev=$(git -C "$DIR" rev-parse HEAD 2>/dev/null || true)
   if ! fetch_code >>"$LOG" 2>&1; then status_file failed "$from" "" "git"; die "git"; fi
-  to=$(cat "$DIR/VERSION")
-  if compose build >>"$LOG" 2>&1 && compose up -d --remove-orphans >>"$LOG" 2>&1 && wait_healthy; then
+  to=$(cat "$DIR/VERSION" 2>/dev/null || true)
+  if [[ $to =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]] &&
+      compose build >>"$LOG" 2>&1 && compose up -d --remove-orphans >>"$LOG" 2>&1 && wait_healthy; then
     status_file ok "$from" "$to"; ok "$from → $to"
   else
     warn "$(t "Новая версия не запустилась — возвращаю прежнюю" "The new version did not start — rolling back")"
-    [ -n "$prev" ] && git -C "$DIR" reset -q --hard "$prev"
-    compose build >>"$LOG" 2>&1 || true; compose up -d >>"$LOG" 2>&1 || true
-    status_file failed "$from" "$to" "the new version did not answer"
+    [[ $to =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]] || to=""
+    if [ -n "$prev" ] && git -C "$DIR" reset -q --hard "$prev" >>"$LOG" 2>&1 &&
+        compose build >>"$LOG" 2>&1 && compose up -d >>"$LOG" 2>&1 && wait_healthy; then
+      status_file failed "$from" "$to" "previous version restored"
+    else
+      status_file failed "$from" "$to" "rollback not verified"
+      die "$(t "Откат не подтверждён. Проверь shortsrelay status." "Rollback not verified. Check shortsrelay status.")"
+    fi
     [ "$FROM_APP" = 1 ] || die "$(t "Обновление не удалось, см." "Update failed, see") $LOG"
   fi
 }
 
-cmd_backup() {
-  local name
-  name="$DIR/backups/relay-$(date +%Y%m%d-%H%M%S).tar.gz"
-  mkdir -p "$DIR/backups"
-  tar -czf "$name" -C "$DIR" .env data/relay.db data/sessions 2>/dev/null || tar -czf "$name" -C "$DIR" .env data/relay.db
-  ls -1t "$DIR"/backups/relay-*.tar.gz 2>/dev/null | tail -n +8 | xargs -r rm -f
+sqlite_snapshot() {
+  # A plain copy of a live SQLite database can miss committed WAL records.
+  local file=$1 stage=$2
+  local -a python
+  if python3 -c 'import sqlite3' 2>/dev/null; then
+    python=(python3 - "$DIR/$file" "$stage/$file")
+  else
+    python=(compose run --rm --no-deps -T --entrypoint python -v "$stage:/backup" app - "/app/$file" "/backup/$file")
+  fi
+  "${python[@]}" <<'PY'
+from pathlib import Path
+import sqlite3, sys
+src, dst = map(Path, sys.argv[1:])
+dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+with sqlite3.connect(src.resolve().as_uri() + "?mode=ro", uri=True) as source, sqlite3.connect(dst) as target:
+    source.backup(target)
+    if target.execute("PRAGMA quick_check").fetchone() != ("ok",):
+        raise SystemExit("SQLite snapshot failed integrity check")
+PY
+}
+
+cmd_backup() (
+  umask 077
+  local name stage url db suffix=""
+  local -a files=(.env)
+  mkdir -p "$DIR/backups" || return 1
+  stage=$(mktemp -d "$DIR/backups/.snapshot.XXXXXXXX") || return 1
+  trap 'rm -rf -- "$stage"' EXIT
+  [ ! -d "$DIR/data/sessions" ] || files+=(data/sessions)
+  [ ! -f "$DIR/data/.secret_key" ] || files+=(data/.secret_key)
+  url=$(env_value DATABASE_URL)
+  case "$url" in
+    "") db=data/relay.db ;;
+    sqlite:////app/data/*) db=${url#sqlite:////app/} ;;
+    sqlite:///data/*) db=${url#sqlite:///} ;;
+    sqlite:///./data/*) db=${url#sqlite:///./} ;;
+    *)
+      suffix=-config
+      db=""
+      warn "$(t "Внешняя БД не входит в архив. Сохрани её отдельно." "External database excluded. Back it up separately.")" >&2 ;;
+  esac
+  if [ -n "$db" ]; then
+    db=${db%%\?*}
+    [[ $db != *"/../"* && -f "$DIR/$db" ]] || return 1
+    sqlite_snapshot "$db" "$stage" || return 1
+    files+=(-C "$stage" "$db")
+  fi
+  name="$DIR/backups/relay-$(date +%Y%m%d-%H%M%S-%N)$suffix.tar.gz"
+  tar -czf "$stage/archive.tar.gz" -C "$DIR" "${files[@]}" || return 1
+  tar -tzf "$stage/archive.tar.gz" >/dev/null || return 1
+  mv "$stage/archive.tar.gz" "$name" || return 1
+  find "$DIR/backups" -maxdepth 1 -type f -name 'relay-*.tar.gz' -print0 |
+    sort -zr | tail -z -n +8 | xargs -0r rm -f --
   [ "${1:-}" = quiet ] && { printf '%s' "$name"; return; }
   ok "$name"
-}
+)
 
 cmd_address() {
   need_root

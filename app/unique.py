@@ -28,7 +28,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from .montage import FINAL, FPS, VH, VW, MontageError, probe, run
+from .montage import FINAL, FPS, MontageError, probe, run
 
 
 DEFAULTS: dict = {
@@ -203,7 +203,7 @@ def uniquify(src: Path, out: Path, cfg: dict, seed: int) -> Path:
             "-metadata", f"creation_time={k.creation_time}",
             "-metadata", f"comment={k.media_uuid}",
             "-metadata:s:v:0", f"handler_name={k.handler}",
-            "-metadata:s:a:0", f"handler_name=SoundHandler",
+            "-metadata:s:a:0", "handler_name=SoundHandler",
         ]
     args += [*x264, *aud, *meta, "-movflags", "+faststart", str(out)]
     run(args)

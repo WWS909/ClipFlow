@@ -84,7 +84,7 @@ def prepare_next(db: Session) -> None:
         if config["intro"].get("enabled") and config["intro"].get("voice") and tts is None:
             raise montage.MontageError("The preset needs edge-tts for the intro voice")
         outputs = montage.render(source, scratch, config, title=title, assets=pipeline.assets_map(db),
-                                 seed=int(check.id[:8], 16), transcriber=transcriber, tts=tts)
+                                 seed=int(check.id[:8], 16), transcriber=transcriber, tts=tts, first_part_only=True)
         if not outputs:
             raise montage.MontageError("The preset did not produce a video")
         clip = folder / "draft.mp4"

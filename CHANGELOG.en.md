@@ -1,5 +1,28 @@
 # Changes
 
+## 0.5.0 — 2026-12-28
+
+- Create clips up to three minutes long, step frame by frame to choose a cover, crop to 9:16, blur the background or mute audio. Personal MP4 and JPEG exports stay in More → My clips for 24 hours.
+- Compare 7, 30 and 90-day periods, filter by platform and export statistics as CSV. Unknown values stay distinct from measured zeros.
+- Restored `.env.example`. The installer verifies SQLite snapshots including WAL changes, code downloads and the running version after startup or rollback. Back up PostgreSQL separately.
+- Select up to 10 videos from a device, edit titles and pause between files. Check upload receipts after a connection failure before resending a video.
+- Watch rendered parts from the source and download all available parts, covers and per-account captions in one ZIP.
+- Show file retention on each source, recheck pending work before cleanup and restart retention after failed attempts. Startup adds `items.last_attempt_at` with 0 for existing records.
+- Approve or move up to 25 posts together. Preview times, captions and destinations. Recheck bookings before saving the entire selection.
+- Recheck publication windows after interruptions. The Now override expires after five minutes. The new `posts.immediate_until` column defaults to 0 for existing posts.
+- Isolate worker failures, recheck the destination before sending and preserve uncertain submissions for review after a restart.
+- Fix missing frames at splits, subtitle boundaries, rotated and non-square-pixel footage, Matroska trims and GIF overlays.
+- Import up to 30 video links in the bot or Mini App. Preview duplicates and destinations before adding selected links in the app.
+- Return a skipped video to the queue, inspect its parts and download them even without posts from Queue → Sources. Open an existing video directly from import preview.
+- Handle simultaneous imports of overlapping lists in opposite orders on PostgreSQL.
+- Download a finished MP4 and cover, copy the caption and approve a single destination from a post card. Search the queue and calendar by source link.
+- Match audio and video duration, encode simple presets in one pass and render only the first part for split previews.
+- Improved Shorts discovery, missing TikTok publication dates and selection of the completed download file.
+- Save clips and scheduled deliveries together. Retry within schedule limits and keep files while a delivery still needs review.
+- Choose whether new accounts receive recent clips. Removing a destination cancels waiting uploads.
+- Fixed midnight and daylight-saving windows and reduced database queries for channel and post lists.
+- Widen Telegram ID columns automatically at startup on PostgreSQL.
+
 ## 0.4.1 — 2026-12-15
 
 - Added a weekly calendar to On air, Queue and the bot’s private `/status` reply. Profile, channel, account and text filters apply to the entire week.

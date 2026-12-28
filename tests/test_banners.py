@@ -1,7 +1,6 @@
 """Banner generator — parsing, rendering, asset storage; new animations."""
 from __future__ import annotations
 
-import os
 import shutil
 from pathlib import Path
 

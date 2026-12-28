@@ -12,34 +12,46 @@ A channel's schedule:
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
+from collections import Counter
 import random
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 DEFAULT = {"windows": ["09:00-23:00"], "per_day": 3, "gap": 90, "jitter": 15, "delay": 0}
 STEP = 60  # seconds
 
 
-def normalized(schedule: dict | None) -> dict:
+def normalized(schedule: dict | None, *, validate: bool = False) -> dict:
     out = dict(DEFAULT)
     for k, v in (schedule or {}).items():
         if k in out:
             out[k] = v
     wins = []
-    for w in out.get("windows") or []:
-        m = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*", str(w))
-        if not m:
-            continue
-        a = int(m.group(1)) * 60 + int(m.group(2))
-        b = int(m.group(3)) * 60 + int(m.group(4))
-        if 0 <= a < 24 * 60 and 0 < b <= 24 * 60 and a != b:
-            wins.append((a, b))
-    out["windows"] = sorted(wins) or [(0, 24 * 60)]
-    out["per_day"] = max(0, int(out.get("per_day") or 0))
-    out["gap"] = max(0, int(out.get("gap") or 0))
-    out["jitter"] = max(0, int(out.get("jitter") or 0))
-    out["delay"] = max(0, int(out.get("delay") or 0))
+    raw = out["windows"]
+    if not isinstance(raw, list):
+        if validate:
+            raise ValueError("Expected a list of publication windows")
+        raw = []
+    for w in raw:
+        m = re.fullmatch(r"\s*(\d{1,2}):([0-5]\d)\s*-\s*(\d{1,2}):([0-5]\d)\s*", str(w))
+        if m:
+            a = int(m[1]) * 60 + int(m[2])
+            b = int(m[3]) * 60 + int(m[4])
+            # A phone time input has no 24:00. An end of 00:00 means midnight.
+            if 0 <= a < 1440 and b <= 1440 and a != b:
+                wins.append((a, b or 1440))
+                continue
+        if validate:
+            raise ValueError("Check the start and end time of each publication window")
+    out["windows"] = sorted(set(wins)) or [(0, 1440)]
+    for field in ("per_day", "gap", "jitter", "delay"):
+        value = out[field]
+        if not isinstance(value, (int, str)) or not re.fullmatch(r"[0-9]{1,8}", str(value)):
+            if validate:
+                raise ValueError("Schedule limits must be non-negative whole numbers")
+            value = DEFAULT[field]
+        out[field] = int(value)
     return out
 
 
@@ -52,16 +64,67 @@ def _in_windows(minute_of_day: int, windows) -> tuple[int, int] | None:
     return None
 
 
+def minute_allowed(schedule: dict | None, ts: int, tz: ZoneInfo) -> bool:
+    """Check an actual send against the same half-open windows as a planned slot."""
+    local = datetime.fromtimestamp(ts, tz)
+    return _in_windows(local.hour * 60 + local.minute, normalized(schedule)["windows"]) is not None
+
+
+def day_start(day: date, tz: ZoneInfo) -> int:
+    """Use the first midnight on a clock rollback, even during the second hour."""
+    return int(datetime.combine(day, time.min, tzinfo=tz).timestamp())
+
+
+def local_midnight(ts: int, tz: ZoneInfo, *, days: int = 0) -> int:
+    """Shift by calendar days; the elapsed time between midnights can vary."""
+    day = datetime.fromtimestamp(ts, tz).date() + timedelta(days=days)
+    start = day_start(day, tz)
+    if days > 0 and start <= ts:
+        # A rollback just after midnight can return to yesterday. In that case
+        # the first midnight is in the past and we need the second occurrence.
+        return int(datetime.combine(day, time.min, tzinfo=tz).replace(fold=1).timestamp())
+    return start
+
+
 def rolling_block(taken: list[int], ts: int, cap: int) -> int:
     """Sorted bookings. Check every 24 h interval that would contain the new slot."""
     if cap <= 0 or len(taken) < cap:
         return 0
     day = 86400
     left, right = bisect_right(taken, ts - day), bisect_left(taken, ts + day)
-    for i in range(left, right - cap + 1):
+    # Start with the latest release. If the cap has just been lowered, the
+    # oldest send may expire while the account is still at or above its cap.
+    for i in range(right - cap, left - 1, -1):
         if taken[i + cap - 1] - taken[i] < day:
             return taken[i] + day
     return 0
+
+
+def _ceil_minute(ts: int) -> int:
+    return ts + (-ts % STEP)
+
+
+def _window_jump(t: int, local: datetime, start: datetime) -> int:
+    """Jump to a wall-time opening, stopping first at any intervening clock change."""
+    candidate = _ceil_minute(int(start.timestamp()))
+    if candidate <= t:
+        # A strictly later local time may resolve to the first occurrence of
+        # a repeated minute. Try the second before falling back to a step.
+        candidate = max(t + STEP, _ceil_minute(int(start.replace(fold=1).timestamp())))
+    offset = local.utcoffset()
+    if datetime.fromtimestamp(candidate, local.tzinfo).utcoffset() == offset:
+        return candidate
+    # The clock can advance past a nonexistent opening (02:15 → 02:30) or
+    # revisit a window we already passed. Locate that change in real minutes
+    # instead of walking minute by minute from the previous evening.
+    lo, hi = t // STEP, candidate // STEP
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if datetime.fromtimestamp(mid * STEP, local.tzinfo).utcoffset() == offset:
+            lo = mid
+        else:
+            hi = mid
+    return hi * STEP
 
 
 def next_slot(schedule: dict | None, taken: list[int], after: int, tz: ZoneInfo,
@@ -77,20 +140,22 @@ def next_slot(schedule: dict | None, taken: list[int], after: int, tz: ZoneInfo,
     rnd = random.Random(seed)
     jitter = rnd.randint(0, s["jitter"]) * 60 if s["jitter"] else 0
 
-    def per_day_ok(ts: int) -> bool:
-        if not s["per_day"]:
-            return True
-        day = datetime.fromtimestamp(ts, tz).date()
-        return sum(1 for x in taken if datetime.fromtimestamp(x, tz).date() == day) < s["per_day"]
+    counts = Counter(datetime.fromtimestamp(x, tz).date() for x in taken) if s["per_day"] else {}
+    starts = sorted(a for a, _ in s["windows"])
 
-    def gap_ok(ts: int) -> bool:
-        own = all(abs(ts - x) >= gap for x in taken) if gap else True
-        return own and (all(abs(ts - x) >= others_gap for x in others) if others_gap else True)
+    def blocked_until(ts: int, times: list[int], spacing: int) -> int:
+        # With sorted times the latest booking inside the open interval
+        # (ts - spacing, ts + spacing) has the latest possible release time.
+        if spacing and times:
+            index = bisect_left(times, ts + spacing) - 1
+            if index >= 0 and times[index] > ts - spacing:
+                return times[index] + spacing
+        return 0
 
-    t = int(after)
-    t -= t % STEP
-    if t < after:
-        t += STEP
+    def gap_block(ts: int) -> int:
+        return max(blocked_until(ts, taken, gap), blocked_until(ts, others, others_gap))
+
+    t = _ceil_minute(after)
     end = after + horizon_days * 86400
     while t < end:
         local = datetime.fromtimestamp(t, tz)
@@ -98,34 +163,28 @@ def next_slot(schedule: dict | None, taken: list[int], after: int, tz: ZoneInfo,
         win = _in_windows(mod, s["windows"])
         if win is None:
             # jump to the next window start
-            starts = sorted(a for a, _b in s["windows"])
             nxt = next((a for a in starts if a > mod), None)
             base = local.replace(hour=0, minute=0, second=0, microsecond=0)
             if nxt is None:
                 base += timedelta(days=1)
                 nxt = starts[0]
-            t = int((base + timedelta(minutes=nxt)).timestamp())
+            t = _window_jump(t, local, base + timedelta(minutes=nxt))
             continue
-        blocked = rolling_block(taken, t, rolling_cap)
+        blocked = max(rolling_block(taken, t, rolling_cap), gap_block(t))
+        if s["per_day"] and counts.get(local.date(), 0) >= s["per_day"]:
+            blocked = max(blocked, local_midnight(t, tz, days=1))
         if blocked:
-            t = blocked
-            continue
-        if not per_day_ok(t):
-            base = local.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
-            t = int(base.timestamp())
-            continue
-        if not gap_ok(t):
-            blocking = [x + gap for x in taken if abs(t - x) < gap] + \
-                [x + others_gap for x in others if abs(t - x) < others_gap]
-            t = max(blocking)
+            # Uploads finish at arbitrary seconds. Never present 10:00 for
+            # a 10:00:58 booking or slip past a window ending at 10:01.
+            t = _ceil_minute(blocked)
             continue
         # a slot: add the jitter if it still fits the window and the gaps
         a, b = win
-        if jitter:
+        if jitter and t + jitter < end:
             cand = t + jitter
             lc = datetime.fromtimestamp(cand, tz)
             cmod = lc.hour * 60 + lc.minute
-            if (_in_windows(cmod, [(a, b)]) and gap_ok(cand) and lc.date() == local.date()
+            if (_in_windows(cmod, [(a, b)]) and not gap_block(cand) and lc.date() == local.date()
                     and not rolling_block(taken, cand, rolling_cap)):
                 return cand
         return t

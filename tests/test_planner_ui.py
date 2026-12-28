@@ -1,20 +1,15 @@
 """Drive the mobile mini app against the test API, without a Telegram connection."""
 from __future__ import annotations
 
-import json
-import shutil
 from datetime import datetime, timedelta
-from urllib.parse import urlsplit
 
 import pytest
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import expect
 
 from app import core, planner
 from app.models import Account, Channel, Profile
-from tests.conftest import headers
+from tests.mobile import CHROME, mobile_page
 from tests.test_planner import ZONE, post, setup
-
-CHROME = shutil.which("google-chrome") or shutil.which("chromium")
 
 
 @pytest.mark.skipif(not CHROME, reason="Chromium is not installed")
@@ -50,29 +45,7 @@ def test_mobile_calendar(client, db, monkeypatch, lang, width, theme):
     moving.clip.duration = 23
     moving.caption = "Последний рейс по старому городу. Какой маршрут снять следующим?"
     db.commit()
-    errors = []
-
-    def route(r):
-        url, req = urlsplit(r.request.url), r.request
-        if url.hostname != "relay.test":
-            return r.abort()
-        headers = {k: v for k, v in req.headers.items() if k.startswith("x-") or k == "content-type"}
-        res = client.request(req.method, url.path + ("?" + url.query if url.query else ""),
-                             headers=headers, content=req.post_data)
-        if res.status_code >= 400:
-            errors.append((url.path, res.status_code))
-        r.fulfill(status=res.status_code, content_type=res.headers.get("content-type", ""), body=res.content)
-
-    with sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=CHROME, args=["--no-sandbox", "--disable-dev-shm-usage"])
-        page = browser.new_page(viewport={"width": width, "height": 844}, is_mobile=True,
-                                timezone_id="America/New_York", locale="ru-RU" if lang == "ru" else "en-GB")
-        page.set_default_timeout(5000)
-        page.on("pageerror", lambda err: errors.append(str(err)))
-        page.route("**/*", route)
-        page.add_init_script("window.Telegram={WebApp:{ready(){},expand(){},onEvent(){},"
-                             "BackButton:{onClick(){},show(){},hide(){}},colorScheme:" + json.dumps(theme)
-                             + ",initData:" + json.dumps(headers()["X-Init-Data"]) + "}}")
+    with mobile_page(client, lang, width, theme) as page:
         page.goto(f"https://relay.test/app?tab=calendar&profile={profile.id}")
         find = page.locator
         rows = find(".cal-row")
@@ -123,5 +96,3 @@ def test_mobile_calendar(client, db, monkeypatch, lang, width, theme):
         find("[data-tab=air]").click()
         find("[data-q=calendar]").click()
         expect(rows).to_have_count(3)
-        assert not errors
-        browser.close()

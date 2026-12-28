@@ -46,13 +46,20 @@ def create_all() -> None:
 def _add_missing_columns() -> None:
     """Columns added by newer versions: ALTER TABLE ADD COLUMN for each one
     the table lacks (SQLite and PostgreSQL both accept this form)."""
-    from sqlalchemy import inspect, text
+    from sqlalchemy import BigInteger, Integer, inspect, text
     insp = inspect(engine)
     with engine.begin() as conn:
         for table in Base.metadata.sorted_tables:
             if not insp.has_table(table.name):
                 continue
-            have = {c["name"] for c in insp.get_columns(table.name)}
+            have = {c["name"]: c["type"] for c in insp.get_columns(table.name)}
+            # Older PostgreSQL schemas used 32-bit integers for Telegram IDs.
+            # SQLite's existing INTEGER values already support the full range.
+            if conn.dialect.name == "postgresql":
+                for target, field in (("profiles", "group_id"), ("members", "tg_id"), ("posts", "tg_chat")):
+                    if table.name == target and isinstance(have.get(field), Integer) and not isinstance(
+                            have[field], BigInteger):
+                        conn.execute(text(f'ALTER TABLE "{target}" ALTER COLUMN "{field}" TYPE BIGINT'))
             for col in table.columns:
                 if col.name in have:
                     continue
@@ -73,3 +80,16 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def lock_schedule(db) -> None:
+    """Serialize slot selection and its write, including shared-address spacing.
+
+    Call only when saving, before reading reservations. Both locks expire at
+    transaction end. Reading a preview never takes a writer lock.
+    """
+    conn = db.connection()
+    if conn.dialect.name == "postgresql":
+        conn.exec_driver_sql("SELECT pg_advisory_xact_lock(hashtext('clipflow/schedule'))")
+    elif conn.dialect.name == "sqlite" and not conn.connection.driver_connection.in_transaction:
+        conn.exec_driver_sql("BEGIN IMMEDIATE")

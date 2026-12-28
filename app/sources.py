@@ -12,15 +12,19 @@ data/.ytdlp (a weekly job and a button in the app) without rebuilding.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
+from itertools import islice
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import httpx
 
@@ -106,19 +110,40 @@ def _clean_error(e: Exception) -> str:
     return text.strip()[:400]
 
 
+def _source_ref(ref: str, domain: str) -> str:
+    ref = re.split(r"[?#]", ref.strip(), maxsplit=1)[0].rstrip("/")
+    if re.match(rf"^(?:www\.|m\.)?{re.escape(domain)}/", ref, re.I):
+        ref = "https://" + ref
+    if not ref.lstrip("@"):
+        raise SourceError("Give the channel link or @name")
+    return ref
+
+
+def _flat_entries(url: str, limit: int) -> list[dict]:
+    """Consume lazy playlists inside the extractor context, including any errors."""
+    try:
+        with _ydl({"extract_flat": True, "playlistend": limit, "skip_download": True}) as ydl:
+            info = ydl.extract_info(url, download=False)
+            if not isinstance(info, dict) or info.get("entries") is None:
+                raise SourceError("Could not read the video list. Check the channel link.")
+            return [x for x in islice(info["entries"], limit) if isinstance(x, dict) and x.get("id")]
+    except SourceError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise SourceError(_clean_error(e)) from e
+
+
 # ------------------------------------------------------------------ YouTube
 YT_ID = re.compile(r"(?:v=|/shorts/|youtu\.be/|/live/)([\w-]{11})")
 
 
 def youtube_url(ref: str) -> str:
-    ref = ref.strip()
-    if ref.startswith("@"):
-        return f"https://www.youtube.com/{ref}"
+    ref = _source_ref(ref, "youtube.com")
     if re.fullmatch(r"UC[\w-]{22}", ref):
         return f"https://www.youtube.com/channel/{ref}"
-    if not ref.startswith("http"):
+    if not re.match(r"^https?://", ref, re.I):
         return f"https://www.youtube.com/@{ref.lstrip('@')}"
-    return ref.split("?")[0].rstrip("/")
+    return ref
 
 
 def resolve_youtube(ref: str) -> tuple[str, str]:
@@ -138,10 +163,12 @@ def resolve_youtube(ref: str) -> tuple[str, str]:
                                     download=False, process=False)
     except Exception as e:  # noqa: BLE001
         raise SourceError(_clean_error(e)) from e
-    cid = info.get("channel_id") or info.get("uploader_id") or ""
-    if not re.fullmatch(r"UC[\w-]{22}", cid or ""):
-        raise SourceError("could not find the channel id")
-    return cid, info.get("channel") or info.get("uploader") or info.get("title") or ""
+    if isinstance(info, dict):
+        for key in ("channel_id", "uploader_id", "id"):
+            cid = info.get(key)
+            if isinstance(cid, str) and re.fullmatch(r"UC[\w-]{22}", cid):
+                return cid, info.get("channel") or info.get("uploader") or info.get("title") or ""
+    raise SourceError("could not find the channel id")
 
 
 def _youtube_feed(channel_id: str) -> dict:
@@ -163,15 +190,21 @@ def parse_youtube_feed(xml_text: str) -> dict:
         root = ET.fromstring(xml_text)
     except ET.ParseError as e:
         raise SourceError("YouTube feed: bad XML") from e
+    if root.tag != f"{{{ns['a']}}}feed":
+        raise SourceError("YouTube feed: expected an Atom feed")
     out = {"title": (root.findtext("a:title", "", ns) or "").strip(), "entries": []}
     for e in root.findall("a:entry", ns):
-        vid = e.findtext("yt:videoId", "", ns)
-        link = e.find("a:link", ns)
-        href = link.get("href") if link is not None else f"https://www.youtube.com/watch?v={vid}"
-        published = e.findtext("a:published", "", ns)
+        vid = e.findtext("yt:videoId", "", ns).strip()
+        href = next((link.get("href") for link in e.findall("a:link", ns)
+                     if link.get("rel", "alternate") == "alternate" and link.get("href")),
+                    f"https://www.youtube.com/watch?v={vid}")
+        published = e.findtext("a:published", "", ns).strip()
         try:
-            ts = int(datetime.fromisoformat(published.replace("Z", "+00:00")).timestamp())
-        except ValueError:
+            date = datetime.fromisoformat(published.replace("Z", "+00:00"))
+            if date.tzinfo is None:
+                date = date.replace(tzinfo=timezone.utc)
+            ts = int(date.timestamp())
+        except (ValueError, OverflowError, OSError):
             ts = 0
         group = e.find("media:group", ns)
         desc = group.findtext("media:description", "", ns) if group is not None else ""
@@ -182,13 +215,8 @@ def parse_youtube_feed(xml_text: str) -> dict:
 
 
 def _youtube_short_ids(channel_id: str, limit: int = 40) -> set[str]:
-    try:
-        with _ydl({"extract_flat": True, "playlistend": limit, "skip_download": True}) as ydl:
-            info = ydl.extract_info(f"https://www.youtube.com/channel/{channel_id}/shorts",
-                                    download=False)
-    except Exception as e:  # noqa: BLE001
-        raise SourceError(_clean_error(e)) from e
-    return {x.get("id") for x in (info.get("entries") or []) if x and x.get("id")}
+    url = f"https://www.youtube.com/channel/{channel_id}/shorts"
+    return {str(x["id"]) for x in _flat_entries(url, limit)}
 
 
 def is_short(vid: str) -> bool:
@@ -204,99 +232,149 @@ def is_short(vid: str) -> bool:
 
 def poll_youtube(channel_id: str, since: int, only_shorts: bool) -> list[Found]:
     feed = _youtube_feed(channel_id)
-    fresh = [e for e in feed["entries"] if e["vid"] and e["published"] >= since]
+    # A duplicate in one feed would violate the unique (channel, video) key
+    # before the first batch of new items has been committed.
+    fresh = {}
+    for e in feed["entries"]:
+        if e["vid"] and e["published"] >= since and (e["vid"] not in fresh or e["is_short"]):
+            fresh[e["vid"]] = e
     if not fresh:
         return []
     if only_shorts:
-        shorts = {e["vid"] for e in fresh if e["is_short"]}
-        unknown = [e["vid"] for e in fresh if e["vid"] not in shorts]
+        shorts = {vid for vid, entry in fresh.items() if entry["is_short"]}
+        unknown = [vid for vid in fresh if vid not in shorts]
         if unknown:
             try:
-                shorts |= _youtube_short_ids(channel_id) & set(unknown)
+                shorts.update(_youtube_short_ids(channel_id))
             except SourceError:
                 pass
-            for vid in unknown:
-                if vid not in shorts and is_short(vid):
-                    shorts.add(vid)
-        fresh = [e for e in fresh if e["vid"] in shorts]
+            pending = [vid for vid in unknown if vid not in shorts]
+            # Avoid blocking all other channels on a series of slow HEAD requests.
+            if pending:
+                with ThreadPoolExecutor(max_workers=3) as pool:
+                    shorts.update(vid for vid, ok in zip(pending, pool.map(is_short, pending)) if ok)
+        fresh = {vid: entry for vid, entry in fresh.items() if vid in shorts}
     return [Found(vid=e["vid"], url=f"https://www.youtube.com/shorts/{e['vid']}" if only_shorts
                   else f"https://www.youtube.com/watch?v={e['vid']}",
                   title=e["title"], description=e["description"], published_at=e["published"])
-            for e in sorted(fresh, key=lambda x: x["published"])]
+            for e in sorted(fresh.values(), key=lambda x: x["published"])]
 
 
 # ------------------------------------------------------------------ TikTok
 def tiktok_url(ref: str) -> str:
-    ref = ref.strip()
-    if ref.startswith("http"):
-        return ref.split("?")[0].rstrip("/")
+    ref = _source_ref(ref, "tiktok.com")
+    if re.match(r"^https?://", ref, re.I):
+        return ref
     return f"https://www.tiktok.com/@{ref.lstrip('@')}"
+
+
+def _published(entry: dict) -> int:
+    try:
+        ts = int(entry.get("timestamp") or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return ts if 0 < ts <= time.time() + 300 else 0
+
+
+def _duration(entry: dict) -> float:
+    try:
+        seconds = float(entry.get("duration") or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return seconds if math.isfinite(seconds) and seconds > 0 else 0
+
+
+def _tiktok_video_url(profile: str, entry: dict) -> str:
+    # Flat entries may carry an expiring media URL. The queue needs a stable
+    # video page, including when we re-fetch the metadata hours later.
+    vid = str(entry["id"])
+    for key in ("webpage_url", "url"):
+        page = re.split(r"[?#]", str(entry.get(key) or ""), maxsplit=1)[0].rstrip("/")
+        if re.fullmatch(rf"https?://(?:www\.|m\.)?tiktok\.com/@[^/]+/video/{re.escape(vid)}", page, re.I):
+            return page
+    return f"{profile}/video/{vid}"
 
 
 def poll_tiktok(ref: str, since: int, limit: int = 12) -> list[Found]:
     url = tiktok_url(ref)
-    try:
-        with _ydl({"extract_flat": True, "playlistend": limit, "skip_download": True}) as ydl:
-            info = ydl.extract_info(url, download=False)
-    except Exception as e:  # noqa: BLE001
-        raise SourceError(_clean_error(e)) from e
-    found = []
-    for x in info.get("entries") or []:
-        if not x or not x.get("id"):
-            continue
-        ts = int(x.get("timestamp") or 0)
-        if ts and ts < since:
-            continue
-        found.append(Found(vid=str(x["id"]), url=x.get("url") or x.get("webpage_url")
-                           or f"{url}/video/{x['id']}", title=x.get("title") or "",
-                           description=x.get("description") or "", published_at=ts,
-                           duration=float(x.get("duration") or 0)))
-    if any(not f.published_at for f in found):
-        # flat lists of some profiles come without dates: ask each new video
-        for f in found:
-            if f.published_at:
-                continue
+    entries = {}
+    for x in _flat_entries(url, limit):
+        vid = str(x["id"])
+        if vid not in entries or not _published(entries[vid]):
+            entries[vid] = x
+    found, unknown = [], 0
+    for vid, x in entries.items():
+        page = _tiktok_video_url(url, x)
+        ts = _published(x)
+        meta = {}
+        if not ts:
             try:
-                meta = video_info(f.url)
-                f.published_at = int(meta.get("timestamp") or 0)
-                f.title = f.title or meta.get("title") or ""
-                f.description = f.description or meta.get("description") or ""
-                f.duration = float(meta.get("duration") or 0)
+                meta = video_info(page)
+                ts = _published(meta)
             except SourceError:
-                f.published_at = int(time.time())
-        found = [f for f in found if f.published_at >= since]
+                pass
+        # A failed lookup must never turn a pinned archive video into a new
+        # upload. No Item is created, so the next poll can try again.
+        if not ts and since:
+            unknown += 1
+            continue
+        if ts < since:
+            continue
+        found.append(Found(vid=vid, url=page, title=(x.get("title") or meta.get("title") or "")[:500],
+                           description=x.get("description") or meta.get("description") or "",
+                           published_at=ts, duration=_duration(meta) or _duration(x)))
+    if unknown and unknown == len(entries):
+        raise SourceError("TikTok: publication dates unavailable. Will retry on the next check.")
     return sorted(found, key=lambda f: f.published_at)
 
 
 # ------------------------------------------------------------------ any URL
 def video_info(url: str) -> dict:
     try:
-        with _ydl({"skip_download": True}) as ydl:
-            return ydl.extract_info(url, download=False) or {}
+        with _ydl({"skip_download": True, "noplaylist": True, "playlistend": 1}) as ydl:
+            info = ydl.extract_info(url, download=False)
+            return info if isinstance(info, dict) else {}
     except Exception as e:  # noqa: BLE001
         raise SourceError(_clean_error(e)) from e
 
 
 def download(url: str, out_dir: Path, name: str) -> tuple[Path, dict]:
     """Download the best vertical-friendly MP4. Returns (file, info)."""
+    if not url.strip():
+        raise SourceError("The original file is missing and there is no download link")
     out_dir.mkdir(parents=True, exist_ok=True)
     opts = {
-        "outtmpl": str(out_dir / f"{name}.%(ext)s"),
         "format": ("bv*[height<=1920][ext=mp4]+ba[ext=m4a]/bv*[height<=1920]+ba/"
                    "b[ext=mp4]/bv*+ba/b"),
         "merge_output_format": "mp4",
         "noplaylist": True,
+        "playlistend": 1,
+        "skip_unavailable_fragments": False,
         "concurrent_fragment_downloads": 4,
         # TikTok: never the copy with the watermark when another exists
         "format_sort": ["res:1920", "ext:mp4:m4a", "+hasaud"],
     }
-    try:
-        with _ydl(opts) as ydl:
-            info = ydl.extract_info(url, download=True) or {}
-    except Exception as e:  # noqa: BLE001
-        raise SourceError(_clean_error(e)) from e
-    files = sorted(out_dir.glob(f"{name}.*"), key=lambda p: p.stat().st_size, reverse=True)
-    files = [f for f in files if f.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov")]
-    if not files:
-        raise SourceError("downloaded nothing")
-    return files[0], info
+    # A retry must not reuse a stale file or publish the larger video-only
+    # track (e.g. source.f137.mp4) left over after an interrupted merge.
+    with TemporaryDirectory(dir=out_dir, prefix=".download-") as tmp:
+        opts["outtmpl"] = str(Path(tmp) / "source.%(ext)s")
+        try:
+            with _ydl(opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+        except Exception as e:  # noqa: BLE001
+            raise SourceError(_clean_error(e)) from e
+        if not isinstance(info, dict) or "entries" in info:
+            raise SourceError("Use a link to a single video")
+        files = [p for p in Path(tmp).iterdir()
+                 if p.stem == "source" and p.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov")
+                 and p.is_file() and p.stat().st_size]
+        if len(files) != 1:
+            raise SourceError("Expected one complete video file")
+        path = files[0]
+        dest = out_dir / f"{name}{path.suffix}"
+        path.replace(dest)
+        for details in [info, *(info.get("requested_downloads") or [])]:
+            for key in ("filepath", "filename", "_filename"):
+                if details.get(key) == str(path):
+                    details[key] = str(dest)
+        return dest, info

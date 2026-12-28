@@ -6,7 +6,6 @@ import json
 import zipfile
 from types import SimpleNamespace
 
-import pytest
 
 from app import farm
 

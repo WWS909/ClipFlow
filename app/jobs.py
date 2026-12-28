@@ -13,7 +13,7 @@ import time
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import channel_checks, core, pipeline, safety, tg
+from . import channel_checks, core, edits, pipeline, safety, tg
 from .db import SessionLocal
 from .models import Account, now
 
@@ -49,6 +49,7 @@ def start() -> list[asyncio.Task]:
     jobs = [
         (30, job_poll, 10),
         (8, job_work, 15),
+        (3, job_edits, 2),
         (15, job_publish, 20),
         (6 * 3600, job_accounts, 120),
         (6 * 3600, job_cleanup, 600),
@@ -80,22 +81,45 @@ def job_work(db: Session) -> None:
         _locks["work"].release()
 
 
+def job_edits(db: Session) -> None:
+    # Share the montage worker to avoid starting a second FFmpeg render on a small VPS.
+    if not _locks["work"].acquire(blocking=False):
+        return
+    try:
+        edits.run_one(db)
+    finally:
+        _locks["work"].release()
+
+
 def job_publish(db: Session) -> None:
     if not _locks["publish"].acquire(blocking=False):
         return
+    failures = []
     try:
-        pipeline.reconcile_tiktok(db)
-        channel_checks.send_next(db)
-        if core.get(db, "paused") == "1":
-            return
-        for post in pipeline.due_posts(db):
-            CURRENT["publish"] = f"{post.id}"
-            pipeline.publish_post(db, post)
-            if core.get(db, "paused") == "1":
-                break
+        _step(db, failures, "TikTok status", pipeline.reconcile_tiktok)
+        _step(db, failures, "Draft check", channel_checks.send_next)
+        if core.get(db, "paused") != "1":
+            due = [(p.id, p) for p in pipeline.due_posts(db)]
+            for pid, post in due:
+                CURRENT["publish"] = str(pid)
+                _step(db, failures, f"Post #{pid}", pipeline.publish_post, post)
+                if core.get(db, "paused") == "1":
+                    break
+        if failures:
+            raise RuntimeError(", ".join(failures))
     finally:
         CURRENT["publish"] = ""
         _locks["publish"].release()
+
+
+def _step(db: Session, failures: list[str], label: str, fn, *args) -> None:
+    """An isolated failure stays visible to the job monitor without starving the queue."""
+    try:
+        fn(db, *args)
+    except Exception as exc:
+        db.rollback()
+        core.log.exception("Worker step %s failed", label)
+        failures.append(f"{label} ({type(exc).__name__})")
 
 
 def check_post_status(db: Session, post) -> str:
@@ -142,12 +166,18 @@ def check_account(db: Session, acc: Account) -> tuple[bool, str]:
 
 
 def job_accounts(db: Session) -> None:
-    for acc in db.scalars(select(Account).where(Account.paused.is_(False))).all():
-        if not safety.cooling(acc) and acc.status in ("ok", "error") and now() - acc.checked_at > 12 * 3600:
-            check_account(db, acc)
+    failures = []
+    due = [(a.id, a) for a in db.scalars(select(Account).where(
+        Account.paused.is_(False), Account.status.in_(("ok", "error")),
+        Account.cooldown_until <= now(), Account.checked_at < now() - 12 * 3600))]
+    for aid, acc in due:
+        _step(db, failures, f"Account #{aid}", check_account, acc)
+    if failures:
+        raise RuntimeError(", ".join(failures))
 
 
 def job_cleanup(db: Session) -> None:
+    edits.cleanup(db)
     pipeline.cleanup(db)
     channel_checks.cleanup(db)
 
