@@ -41,3 +41,46 @@ def mobile_page(client, lang, width, theme):
             assert not errors
         finally:
             browser.close()
+
+
+@contextmanager
+def live_page(lang="ru", width=360, theme="dark"):
+    """Serve multipart uploads and downloads over loopback, including binary bodies."""
+    import socket
+    import threading
+    import time
+
+    import uvicorn
+    from app.main import app
+
+    server = uvicorn.Server(uvicorn.Config(app, lifespan="off", log_level="error", ws="none"))
+    errors = []
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+        try:
+            for _ in range(200):
+                if server.started:
+                    break
+                time.sleep(.01)
+            assert server.started
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(executable_path=CHROME, args=["--no-sandbox", "--disable-dev-shm-usage"])
+                page = browser.new_page(viewport={"width": width, "height": 844}, is_mobile=True, accept_downloads=True,
+                                        timezone_id="America/New_York", locale="ru-RU" if lang == "ru" else "en-GB")
+                page.set_default_timeout(10000)
+                page.on("pageerror", lambda err: errors.append(str(err)))
+                page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin + "/") else r.abort())
+                page.add_init_script("window.Telegram={WebApp:{ready(){},expand(){},onEvent(){},"
+                                     "BackButton:{onClick(){},show(){},hide(){}},colorScheme:" + json.dumps(theme)
+                                     + ",initData:" + json.dumps(headers()["X-Init-Data"]) + "}}")
+                try:
+                    yield page, origin
+                    assert not errors
+                finally:
+                    browser.close()
+        finally:
+            server.should_exit = True
+            thread.join(timeout=5)

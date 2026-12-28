@@ -32,7 +32,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, contains_eager
 
 from . import (auth, browser, channel_checks, core, direct, farm, jobs, montage, pipeline, planner,
-               profiles, safety, scheduler, series, sources, tg, updates, video_links)
+               profiles, safety, scheduler, series, source_archive, sources, tg, updates, video_links)
 from .config import settings as env
 from .db import get_db, lock_schedule
 from .models import (Account, Asset, Channel, ChannelCheck, ChannelTarget, Clip, Event, Item, Member, Post, Preset,
@@ -84,8 +84,10 @@ def export_files(clip: Clip | None) -> list[dict]:
 
 
 @router.api_route("/media/{kind}/{ident}", methods=["GET", "HEAD"])
-def media(kind: str, ident: str, e: int = 0, s: str = "", db: Session = Depends(get_db)):
+def media(request: Request, kind: str, ident: str, e: int = 0, s: str = "", db: Session = Depends(get_db)):
     _check(kind, ident, e, s)
+    if kind == "archive":
+        return source_archive.download(request, db, ident)
     path: str = ""
     if kind in ("clip", "thumb", "export", "cover"):
         clip = db.get(Clip, int(ident)) if ident.isdigit() else None
@@ -656,10 +658,33 @@ def import_links(cid: int, body: LinkImport, user: dict = Depends(editor), db: S
     return {"rows": rows, "route": route}
 
 
+@router.get("/api/app/channels/{cid}/upload")
+def upload_route(cid: int, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    channel = source_channel(db, user, cid)
+    return {"route": source_route(db, user, channel), "max_mb": MAX_UPLOAD_MB,
+            "max_duration": channel.max_duration}
+
+
+@router.get("/api/app/channels/{cid}/upload/{upload_id}")
+def upload_receipt(cid: int, upload_id: str, response: Response, user: dict = Depends(editor),
+                   db: Session = Depends(get_db)):
+    from . import phone_upload
+    response.headers["Cache-Control"] = "private, no-store"
+    item = phone_upload.receipt(db, user, cid, upload_id)
+    return {"item": item_view(item) if item else None}
+
+
 @router.post("/api/app/channels/{cid}/upload")
-async def channel_upload(cid: int, file: UploadFile = File(...), title: str = Form(""),
+async def channel_upload(request: Request, cid: int, file: UploadFile = File(...), title: str = Form(""),
+                         upload_id: str | None = Form(None), route: str | None = Form(None),
                          user: dict = Depends(editor), db: Session = Depends(get_db)):
-    c = own(user, db.get(Channel, cid))
+    # Empty fields must not silently switch a batch request to the legacy endpoint.
+    form = await request.form()
+    if "upload_id" in form or "route" in form:
+        from . import phone_upload
+        item, created = await phone_upload.save(db, user, cid, file, title, upload_id or "", route or "")
+        return {**item_view(item), "created": created}
+    c = source_channel(db, user, cid)
     tmp = core.media_dir("incoming") / f"up_{secrets.token_hex(6)}{Path(file.filename or 'v.mp4').suffix or '.mp4'}"
     await _save_upload(file, tmp, MAX_UPLOAD_MB)
     try:
@@ -737,6 +762,10 @@ def item_details(iid: int, offset: int = Query(0, ge=0), user: dict = Depends(vi
         Clip.part, Clip.id).offset(offset).limit(11)).all()
     clips = {c.id: {"id": c.id, "part": c.part, "parts": c.parts, "duration": c.duration,
                     "files": export_files(c), "posts": []} for c in page[:10]}
+    for clip_id, view in clips.items():
+        kinds = {entry["kind"] for entry in view["files"]}
+        view["video"] = sign("clip", str(clip_id), hours=1) if "export" in kinds else ""
+        view["thumb"] = sign("thumb", str(clip_id), hours=1) if "cover" in kinds else ""
     if clips:
         q = (select(Post.id, Post.status, Post.clip_id, Account)
              .join(Account, Account.id == Post.account_id)
@@ -749,8 +778,19 @@ def item_details(iid: int, offset: int = Query(0, ge=0), user: dict = Depends(vi
                                             "platform": account.platform})
     return {**item_view(item, channel.name, channel.enabled),
             "clips": list(clips.values()), "has_more": len(page) > 10,
+            "retention": pipeline.retention_info(db, iid),
             "route": source_route(db, user, channel) if editor_role else None,
             "can_retry": not blocker, "retry_blocker": blocker}
+
+
+@router.get("/api/app/items/{iid}/archive")
+def item_archive(iid: int, response: Response, user: dict = Depends(viewer), db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    item = db.get(Item, iid)
+    if not item:
+        _404()
+    source_channel(db, user, item.channel_id)
+    return source_archive.preview(db, item, user)
 
 
 class ItemAction(BaseModel):
@@ -1973,7 +2013,7 @@ def _has(module: str) -> bool:
         return False
 
 
-async def _save_upload(file: UploadFile, dest: Path, max_mb: int) -> None:
+async def _save_upload(file: UploadFile, dest: Path, max_mb: int, *, digest=None) -> None:
     size = 0
     complete = False
     try:
@@ -1982,7 +2022,9 @@ async def _save_upload(file: UploadFile, dest: Path, max_mb: int) -> None:
                 size += len(chunk)
                 if size > max_mb * 1024 * 1024:
                     raise HTTPException(413, f"bigger than {max_mb} MB")
-                output.write(chunk)
+                await asyncio.to_thread(output.write, chunk)
+                if digest is not None:
+                    digest.update(chunk)
         complete = True
     finally:
         if not complete:

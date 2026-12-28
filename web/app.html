@@ -226,10 +226,27 @@ a.btn { color:var(--text); text-decoration:none; }
 #links-preview button.check { width:100%; border:0; background:none; text-align:left; }
 .source-title { overflow-wrap:anywhere; }
 .source-actions .btn { padding:0 10px; font-size:14px; }
+#source-card .player { margin-bottom:10px; max-height:52vh; }
+#source-card [data-part] .head { gap:6px; flex-wrap:wrap; }
+#source-card [data-part] .head h2 { flex:1 1 auto; }
+#source-card [data-part] [data-watch] { padding:0 9px; }
 .exports { display:grid; grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); gap:8px; margin-top:10px; }
 .exports .btn { padding:8px 4px; min-height:52px; font-size:13px; line-height:1.35; }
 .exports .tiny { display:block; text-align:left; font-weight:400; }
 #source-card [data-part] h2::first-letter { text-transform:uppercase; }
+#phone [hidden] { display:none; }
+#phone-route { margin-top:12px; }
+#phone-pick, #phone-queue { margin-top:10px; }
+#phone .item { padding:10px 12px; gap:10px; }
+#phone-list input { padding:3px 0 4px; font-size:16px; width:100%; background:transparent; border:0; color:inherit; outline-offset:1px; }
+#phone-list .icon-btn { margin-right:-8px; }
+#phone-status:not(:empty) { margin-bottom:8px; }
+#phone-list progress { display:block; width:100%; height:6px; accent-color:var(--accent-text); margin:6px 0; }
+.phone-meta { display:flex; gap:8px; }
+.phone-meta :last-child { flex:none; }
+#phone .cap.danger, #source-card .cap.danger { color:var(--danger); }
+[data-archive] { margin-top:14px; }
+[data-archive] .exports { margin-top:8px; }
 .series-form .field input { min-width:0; width:100%; font-size:16px; }
 .series-form input[type=datetime-local] { color-scheme:dark; }
 [data-theme=light] .series-form input[type=datetime-local] { color-scheme:light; }
@@ -441,6 +458,26 @@ ru: {
   montage: "Монтаж", no_montage: "Без монтажа", schedule: "Расписание", windows: "Когда можно публиковать",
   add_window: "Ещё промежуток", per_day: "В день на аккаунт", gap: "Пауза между постами, мин", jitter: "Случайный разброс, мин",
   yt_options: "Для YouTube", visibility: "Видимость", public: "Открытый", unlisted: "По ссылке", private: "Закрытый",
+  phone_title:"Загрузка видео", phone_pick:"Выбрать видео", phone_videos:"Файлы", phone_name:"Название видео", phone_remove:"Убрать из списка",
+  phone_help:"До {n} видео за раз, до {size} МБ каждое. Названия можно изменить перед загрузкой.",
+  phone_keep:"Оставь приложение открытым. Файлы загружаются по очереди.", phone_start:"Загрузить · {n}", phone_resume:"Продолжить · {n}",
+  phone_added:"В очереди · {n} из {total}", phone_checking:"Проверяю видео…", phone_pause:"Пауза после файла", phone_pausing:"Завершаю текущий файл…",
+  phone_repeat:"Уже выбрано · {n}", phone_over:"Сверх лимита · {n}", phone_too_large:"Файл превышает лимит загрузки.",
+  phone_invalid_video:"Не удалось прочитать видео.", phone_duration:"Видео длиннее лимита канала.", phone_upload_id:"Выбери файл заново.",
+  phone_upload_conflict:"Этот номер загрузки уже занят. Проверь очередь.", phone_storage:"Не удалось сохранить файл на сервере. Проверь свободное место.",
+  phone_changed:"Канал изменился. Проверь получателей и параметры, затем продолжи.", phone_access:"Проверь доступ к каналу или заново открой приложение.",
+  phone_network:"Связь прервалась. Нажми «Продолжить», чтобы проверить, какие видео уже приняты.", phone_discard:"Перейти к очереди и убрать незагруженные файлы из списка?",
+  phone_leave:"Остановить загрузку и закрыть список? Сервер мог принять текущий файл. Проверь «Исходники» перед повтором.",
+  phone_button:"С телефона", source_play:"Смотреть", source_hide:"Свернуть", source_unavailable:"Не удалось открыть видео. Обнови карточку или скачай MP4.",
+  archive_view:"Все части одним ZIP", archive_title:"Состав архива", file_archive:"Скачать ZIP",
+  archive_count:"Видео {n} из {total} · Обложки {c} · Подписи {p}",
+  archive_help:"Внутри папки по частям и подписи по аккаунтам. Ссылка действует час, пока файлы и подписи не изменились.",
+  archive_partial:"Часть видео недоступна. В архив войдут только сохранившиеся части.",
+  archive_empty:"Готовых видео для скачивания нет.", archive_retry:"Не удалось проверить файлы. Обнови список.",
+  archive_limit:"Слишком большой список файлов или подписей. Скачай части по отдельности.",
+  keep_queue:"Файлы сохраняются, пока есть отправки в очереди.", keep_review:"Файлы сохраняются до проверки отправки.",
+  keep_processing:"Файлы сохраняются до завершения обработки.", keep_eligible:"Срок хранения истёк. Оставшиеся файлы могут удалиться при следующей очистке.",
+  keep_retention:"Плановая очистка файлов возможна с {time}.",
   file_export:"Скачать MP4", file_cover:"Обложка", file_expired:"Открой карточку заново, чтобы обновить ссылку.",
   links_edit:"Изменить", links_setup:"Выбери аккаунт в настройках канала и сохрани изменения.",
   links_wait:"Обработка продолжится после запуска канала.", links_max:"До {n} с",
@@ -680,6 +717,26 @@ en: {
   montage: "Montage", no_montage: "No montage", schedule: "Schedule", windows: "When posting is allowed",
   add_window: "Another range", per_day: "Per day per account", gap: "Gap between posts, min", jitter: "Random shift, min",
   yt_options: "For YouTube", visibility: "Visibility", public: "Public", unlisted: "Unlisted", private: "Private",
+  phone_title:"Upload videos", phone_pick:"Choose videos", phone_videos:"Files", phone_name:"Video title", phone_remove:"Remove from list",
+  phone_help:"Up to {n} videos at a time, {size} MB each. You can edit titles before uploading.",
+  phone_keep:"Keep this app open. Videos upload one at a time.", phone_start:"Upload · {n}", phone_resume:"Continue · {n}",
+  phone_added:"Queued · {n} of {total}", phone_checking:"Checking video…", phone_pause:"Pause after file", phone_pausing:"Finishing current file…",
+  phone_repeat:"Already selected · {n}", phone_over:"Over limit · {n}", phone_too_large:"File exceeds the upload limit.",
+  phone_invalid_video:"Cannot read this video.", phone_duration:"Video exceeds the channel duration limit.", phone_upload_id:"Choose the file again.",
+  phone_upload_conflict:"Upload ID already in use. Check your queue.", phone_storage:"Could not save the file. Check free space on the server.",
+  phone_changed:"Channel settings changed. Review destinations and settings before continuing.", phone_access:"Check your channel access or reopen the app.",
+  phone_network:"Connection interrupted. Tap Continue to check which files were accepted.", phone_discard:"Go to the queue and discard unsubmitted files from this list?",
+  phone_leave:"Stop uploading and close this list? The server may have received the current file. Check Sources before uploading again.",
+  phone_button:"From device", source_play:"Watch", source_hide:"Hide", source_unavailable:"Cannot load the video. Refresh this page or download the MP4.",
+  archive_view:"All parts in one ZIP", archive_title:"Archive contents", file_archive:"Download ZIP",
+  archive_count:"Videos {n} of {total} · Covers {c} · Captions {p}",
+  archive_help:"Folders by part, with captions by account. The link works for one hour while files and captions remain unchanged.",
+  archive_partial:"Some videos are missing. Only available parts will be included.",
+  archive_empty:"No videos available to download.", archive_retry:"Could not check the files. Refresh the list.",
+  archive_limit:"Too many files or captions for one archive. Download the parts individually.",
+  keep_queue:"Files are kept while posts are in the queue.", keep_review:"Files are kept until the upload is reviewed.",
+  keep_processing:"Files are kept until processing finishes.", keep_eligible:"Retention has expired. Remaining files may be removed during the next cleanup.",
+  keep_retention:"Files are eligible for cleanup from {time}.",
   file_export:"Download MP4", file_cover:"Cover", file_expired:"Reopen the post to refresh the download link.",
   links_edit:"Edit", links_setup:"Choose a destination in the channel settings and save it first.",
   links_wait:"Processing will resume when the channel is enabled.", links_max:"Up to {n} s",
@@ -1116,7 +1173,9 @@ async function viewChannels() {
   }).join("");
   setView(`<div class="wrap">
     <div class="row"><h1 class="grow">${t("channels")}</h1>${pchip()}${can("editor") ? `<button class="btn sm primary" data-act="new-channel">${icon("plus", "s")}${t("add")}</button>` : ""}</div>
-    ${rows && can("editor") ? `<button class="btn block" style="margin-top:14px" data-act="add-url">${icon("link","s accent")}${t("links_title")}</button>` : ""}
+    ${rows && can("editor") ? `<div class="btns source-actions" style="margin-top:14px">
+      <button class="btn" data-act="add-url">${icon("link","s accent")}${t("links_title")}</button>
+      <button class="btn" data-act="phone">${icon("upload","s accent")}${t("phone_button")}</button></div>` : ""}
     <div class="section" style="margin-top:14px">${rows ? `<div class="list">${rows}</div>` : `<div class="list"><div class="empty"><h2>${t("no_channels")}</h2><p>${t("no_channels_hint")}</p></div></div>`}</div>
   </div>`);
 }
@@ -1131,9 +1190,218 @@ function sourceDestinations(route) {
     ${targets ? `<div class="list">${targets}</div><p class="cap">${esc(windows)} · ${esc(route.tz)}${route.max_duration ? " · " + t("links_max",{n:route.max_duration}) : ""}</p>` : `<p class="cap danger">${t("links_setup")}</p>`}`;
 }
 
-function linkSheet(id) {
-  const choices = S.channels.map(c => [c.id, (S.profiles.length > 1 && !S.profile
+/* ---------------------------------------------------------------- local video queue */
+const fileSize = n => n < 1048576 ? Math.max(0,Math.ceil(n/1024)) + " KB"
+  : n < 1073741824 ? (n/1048576).toFixed(1) + " MB" : (n/1073741824).toFixed(2) + " GB";
+
+function sendPhoneFile(path, route, row, progress, signal) {
+  return new Promise((resolve,reject) => {
+    const xhr = new XMLHttpRequest(), body = new FormData();
+    body.append("file",row.file);
+    body.append("title",row.title);
+    body.append("route",JSON.stringify(route));
+    body.append("upload_id",row.id);
+    xhr.open("POST",path);
+    xhr.timeout = 60*60*1000;
+    xhr.setRequestHeader("X-Init-Data",INIT);
+    xhr.setRequestHeader("X-Profile",String(S.profile || 0));
+    xhr.responseType = "json";
+    xhr.upload.onprogress = e => { if (e.lengthComputable) progress(Math.floor(100*e.loaded/e.total)); };
+    const abort = () => xhr.abort();
+    signal.addEventListener("abort",abort,{once:true});
+    xhr.onloadend = () => signal.removeEventListener("abort",abort);
+    xhr.onerror = xhr.ontimeout = xhr.onabort = () => reject(new Error("network"));
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300 && xhr.response?.id) return resolve(xhr.response);
+      const err = new Error("upload");
+      err.detail = xhr.response?.detail;
+      err.status = xhr.status;
+      reject(err);
+    };
+    xhr.send(body);
+  });
+}
+
+function phoneSheet(id) {
+  const choices = channelChoices();
+  if (!choices.length) return toast(t("no_channels"),true);
+  const sh = openSheet(t("phone_title"),`<div class="wrap" id="phone">
+    <div class="list">${sel("channel",t("queue_channel"),id || choices[0][0],choices)}</div>
+    <div id="phone-route" aria-live="polite"></div>
+    <div class="section"><div class="head"><h2>${t("phone_videos")}</h2><span class="mono tiny muted" id="phone-count"></span></div>
+    <div class="list" id="phone-list"></div>
+    <input type="file" id="phone-files" accept="video/*,.mov,.mkv,.webm,.m4v" multiple hidden>
+    <button class="btn block" id="phone-pick">${icon("plus","s accent")}${t("phone_pick")}</button>
+    <p class="cap" id="phone-help"></p></div>
+    <div role="alert" class="cap danger" id="phone-alert"></div>
+    <div class="links-actions"><p class="small muted" id="phone-status" aria-live="polite"></p>
+      <button class="btn primary block" id="phone-send"></button>
+      <button class="btn block" id="phone-queue">${icon("queue","s")}${t("queue_active")}</button></div>
+    </div>`);
+  const q = s => $(s,sh), picker = q("[name=channel]"), input = q("#phone-files"), list = q("#phone-list");
+  const routeBox = q("#phone-route"), choose = q("#phone-pick"), submit = q("#phone-send"), queue = q("#phone-queue");
+  const alert = q("#phone-alert"), rows = [], controller = new AbortController();
+  const maxFiles = 10, path = () => `/api/app/channels/${picker.value}/upload`;
+  let current = 0, route, maxMB, running = false, pause = false, started = false;
+  const reason = row => !row.file.size ? "invalid_video" : maxMB && row.file.size > maxMB * 1048576 ? "too_large" : row.error;
+  const ready = row => !row.item && !reason(row);
+  function buttons() {
+    const n = rows.filter(ready).length, done = rows.filter(r => r.item).length;
+    const total = rows.reduce((s,r) => s + r.file.size,0);
+    picker.disabled = running || started;
+    choose.hidden = running || rows.length >= maxFiles;
+    choose.disabled = !route?.targets.length;
+    q("#phone-count").textContent = `${rows.length} / ${maxFiles} · ${fileSize(total)}`;
+    q("#phone-status").textContent = started ? t("phone_added",{n:done,total:rows.length}) : "";
+    q("#phone-help").textContent = running ? t("phone_keep") : maxMB ? t("phone_help",{n:maxFiles,size:maxMB}) : "";
+    submit.hidden = !running && !n && rows.length > 0;
+    submit.disabled = running ? pause : !route?.targets.length || !n;
+    submit.innerHTML = running ? icon("pause","s") + t(pause ? "phone_pausing" : "phone_pause")
+      : icon("upload","s") + t(started ? "phone_resume" : "phone_start",{n});
+    queue.hidden = running || !done;
+  }
+  function draw() {
+    list.hidden = !rows.length;
+    list.innerHTML = rows.map((r,i) => {
+      const error = reason(r);
+      const meta = `<div class="phone-meta tiny muted"><span class="grow ellipsis">${esc(r.file.name)}</span><span>${fileSize(r.file.size)}</span></div>`;
+      if (r.item) return `<button class="item" data-show-source="${r.item.id}" ${running ? "disabled" : ""}>
+        ${icon("check","accent")}<div class="grow"><div class="ellipsis">${esc(r.item.title)}</div>
+        <div class="sub">${t("history_added")} · ${t("history_open")}</div></div>${icon("chev","chev")}</button>`;
+      return `<div class="item" data-phone="${i}">
+        <span class="mono tiny muted">${String(i+1).padStart(2,"0")}</span>
+        <div class="grow"><input aria-label="${t("phone_name")} ${i+1}" value="${esc(r.title)}" maxlength="500"
+          placeholder="${t("phone_name")}" ${running || r.sent ? "disabled" : ""}>${meta}
+          ${error ? `<div class="danger small">${t("phone_"+error)}</div>` : ""}
+          ${r.active ? `<progress value="${r.pct}" max="100"></progress><div class="tiny accent" data-pct></div>` : ""}
+        </div>
+        ${!running ? `<button class="icon-btn" data-remove aria-label="${t("phone_remove")} ${i+1}">${icon("trash","s muted")}</button>`
+          : r.active ? '<span class="spin"></span>' : ""}
+      </div>`;
+    }).join("");
+    buttons();
+  }
+  async function refresh() {
+    const version = ++current;
+    route = null;
+    routeBox.innerHTML = '<div class="skeleton"></div>';
+    buttons();
+    try {
+      const info = await api(path());
+      if (version !== current || !sh.isConnected) return;
+      route = info.route; maxMB = info.max_mb;
+      routeBox.innerHTML = sourceDestinations(route);
+      draw();
+    } catch (_) {
+      if (version !== current) return;
+      routeBox.innerHTML = `<button class="btn block" id="phone-reload">${icon("refresh","s")}${t("retry")}</button>`;
+      q("#phone-reload").onclick = refresh;
+    }
+  }
+  picker.onchange = () => { alert.textContent = ""; refresh(); };
+  choose.onclick = () => input.click();
+  input.onchange = () => {
+    if (running) return;
+    let skipped = 0, over = 0;
+    for (const file of input.files) {
+      if (rows.some(r => r.file.name === file.name && r.file.size === file.size && r.file.lastModified === file.lastModified)) { skipped++; continue; }
+      if (rows.length >= maxFiles) { over++; continue; }
+      const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
+      rows.push({id, file, title:file.name.replace(/\.[^.]+$/,"").slice(0,500), pct:0});
+    }
+    input.value = "";
+    alert.textContent = [skipped && t("phone_repeat",{n:skipped}),over && t("phone_over",{n:over})].filter(Boolean).join(" ");
+    draw();
+  };
+  list.oninput = e => {
+    if (e.target.matches("input")) rows[+e.target.closest("[data-phone]").dataset.phone].title = e.target.value;
+  };
+  list.onclick = e => {
+    if (running || !e.target.closest("[data-remove]")) return;
+    const i = +e.target.closest("[data-phone]").dataset.phone;
+    if (rows[i].uncertain && !confirm(t("phone_leave"))) return;
+    rows.splice(i,1);
+    if (!rows.length) { started = false; alert.textContent = ""; }
+    draw();
+  };
+  function updateProgress(row,pct) {
+    row.pct = pct;
+    const bar = $("progress",list);
+    if (bar) {
+      bar.value = pct;
+      $("[data-pct]",list).textContent = pct === 100 ? t("phone_checking") : pct + "%";
+    }
+  }
+  async function receipt(row) {
+    const res = await api(path()+"/"+row.id);
+    return res.item;
+  }
+  submit.onclick = async () => {
+    if (running) { pause = true; buttons(); return; }
+    if (!route?.targets.length || !rows.some(ready)) return;
+    alert.textContent = "";
+    running = started = true;
+    pause = false;
+    for (const row of rows) {
+      if (pause || controller.signal.aborted) break;
+      if (!ready(row)) continue;
+      row.active = true;
+      draw();
+      updateProgress(row,0);
+      try {
+        if (row.uncertain) { updateProgress(row,100); row.item = await receipt(row); }
+        if (!row.item && !controller.signal.aborted) {
+          updateProgress(row,0);
+          row.sent = true;
+          row.item = await sendPhoneFile(path(),route,row,p => updateProgress(row,p),controller.signal);
+        }
+        row.uncertain = false;
+      } catch (e) {
+        if (controller.signal.aborted) return;
+        if (e.status === 413 || ["invalid_video","duration","upload_conflict","upload_id"].includes(e.detail)) {
+          row.error = e.status === 413 ? "too_large" : e.detail;
+        } else if (["route","targets"].includes(e.detail)) {
+          alert.textContent = t("phone_changed");
+          await refresh();
+          sh.scrollTop = 0;
+          break;
+        } else if (e.status === 507 || [401,403,404].includes(e.status)) {
+          alert.textContent = t(e.status === 507 ? "phone_storage" : "phone_access");
+          break;
+        } else {
+          row.uncertain = true;
+          try { row.item = await receipt(row); } catch (_) {}
+          if (!row.item) { alert.textContent = t("phone_network"); break; }
+          row.uncertain = false;
+        }
+      } finally { row.active = false; if (row.item) S.home = null; }
+    }
+    running = false;
+    draw();
+  };
+  queue.onclick = () => {
+    if (running || (rows.some(ready) && !confirm(t("phone_discard")))) return;
+    sh.canClose = null;
+    while (stack.length) closeSheet();
+    Object.assign(queueFilter,{page:0,search:"",account:0,channel:+picker.value});
+    S.qtab = "publishing"; go("queue");
+  };
+  sh.canClose = () => {
+    if ((running || rows.some(r => r.uncertain)) && !confirm(t("phone_leave"))) return false;
+    controller.abort();
+    return true;
+  };
+  refresh();
+}
+
+
+function channelChoices() {
+  return S.channels.map(c => [c.id, (S.profiles.length > 1 && !S.profile
     ? (S.profiles.find(p => p.id === c.profile_id)?.name || "") + " · " : "") + c.name]);
+}
+
+function linkSheet(id) {
+  const choices = channelChoices();
   const sh = openSheet(t("links_title"), `<form class="wrap" id="links-form">
     <div id="links-source"><div class="list">${sel("channel", t("queue_channel"), id || choices[0][0], choices)}
       <label class="field"><span class="lbl row"><span class="grow">YouTube · TikTok</span><span id="links-count" class="mono"></span></span>
@@ -1297,7 +1565,7 @@ async function channelSheet(id) {
     ${id && !ro ? `<div class="section"><div class="list">
       ${c.source_kind !== "manual" ? `<button type="button" class="item" data-act="poll" data-id="${id}">${icon("refresh")}<span class="grow">${t("check_now")}</span></button>` : ""}
       <button type="button" class="item" data-act="add-url" data-id="${id}">${icon("link")}<span class="grow">${t("add_by_link")}</span></button>
-      <label class="item" style="cursor:pointer">${icon("upload")}<span class="grow">${t("upload_video")}</span><input type="file" accept="video/*" data-upload-ch="${id}" hidden></label>
+      <button type="button" class="item" data-act="phone" data-id="${id}">${icon("upload")}<span class="grow">${t("upload_video")}</span></button>
       <button type="button" class="item danger" data-act="del-channel" data-id="${id}">${icon("trash")}<span class="grow">${t("delete")}</span></button></div></div>` : ""}
   </form>`;
   const sh = openSheet(id ? c.name : t("new_channel"), html);
@@ -1793,6 +2061,36 @@ function sourcePager(offset,size,more) {
     <button class="btn" data-offset="${offset+size}" ${more ? "" : "disabled"}>${t("queue_next")}</button></div>`;
 }
 
+function retentionText(info) {
+  if (!info) return "";
+  if (!info.after || info.reason === "eligible") return t("keep_"+info.reason);
+  if (info.after > 8640000000000) return "";
+  const date = new Intl.DateTimeFormat(LANG === "ru" ? "ru-RU" : "en-GB",
+    {dateStyle:"medium",timeStyle:"short",timeZone:TZ}).format(info.after*1000);
+  return t("keep_retention",{time:date+" · "+TZ});
+}
+
+async function archivePreview(card,path) {
+  const box = $("[data-archive]",card);
+  box.innerHTML = '<div class="skeleton"></div>';
+  try {
+    const data = await api(path+"/archive");
+    if (!box.isConnected) return;
+    box.innerHTML = `<div class="row"><h2 class="grow">${t("archive_title")}</h2>
+      <button class="icon-btn" data-recheck aria-label="${t("queue_refresh")}">${icon("refresh")}</button></div>
+      ${data.file ? `<div class="small muted">${t("archive_count",{n:data.videos,total:data.parts,c:data.covers,p:data.captions})}</div>
+        ${data.videos < data.parts ? `<p class="cap danger">${t("archive_partial")}</p>` : ""}
+        ${downloadButtons([data.file])}
+        <p class="cap">${t("archive_help")}</p>` : `<p class="cap">${t("archive_empty")}</p>`}`;
+    bindDownloads(box);
+  } catch (e) {
+    box.innerHTML = `<button class="btn block" data-recheck>${icon("refresh","s")}${t("retry")}</button>
+      <p class="cap danger">${t(e.status === 413 ? "archive_limit" : "archive_retry")}</p>`;
+  }
+  $("[data-recheck]",box).onclick = () => archivePreview(card,path);
+}
+
+
 function sourceSheet(trigger) {
   const id = +trigger.dataset.showSource, path = `/api/app/items/${id}`;
   const sh = openSheet(t("source"), '<div id="source-card" class="wrap"><div class="skeleton"></div></div>');
@@ -1823,8 +2121,11 @@ function sourceSheet(trigger) {
       ${block ? `<p class="cap danger">${t("history_" + block)}${block === "duration" ? " " + t("links_max",{n:i.route.max_duration}) : ""}</p>` : ""}
       ${retry ? `<div class="section"><div class="head"><h2>${t("history_destinations")}</h2></div>
         ${sourceDestinations(i.route)}<button class="btn primary block" data-restore>${icon("refresh","s")}${t(skipped ? "history_restore" : "retry")}</button></div>` : ""}
+      ${i.clips.length ? `<div data-archive aria-live="polite"><button class="btn block" data-archive-view>${icon("download","s accent")}${t("archive_view")}</button></div>` : ""}
+      ${i.retention && (i.clips.length || block !== "missing" && !link) ? `<p class="cap ${i.retention.reason === "eligible" ? "danger" : ""}">${esc(retentionText(i.retention))}</p>` : ""}
       ${i.clips.map(c=>`<div class="section" data-part="${c.part}"><div class="head"><h2>${t("part")} ${c.part}/${c.parts}</h2>
-        <span class="muted small mono">${dur(c.duration)}</span></div>
+        <span class="muted small mono">${dur(c.duration)}</span>
+        ${c.video ? `<button class="btn sm" data-watch="${c.id}" aria-expanded="false">${icon("play","s accent")}${t("source_play")}</button>` : ""}</div>
         ${c.posts.length ? `<div class="list">${c.posts.map(p=>`<button class="item" data-post="${p.id}">
           <span class="grow ellipsis">${esc(p.account)}</span>${statusTag(p.status)}${icon("chev","chev")}</button>`).join("")}</div>`
           : `<p class="cap">${t("history_no_posts")}</p>`}
@@ -1832,6 +2133,39 @@ function sourceSheet(trigger) {
       ${sourcePager(offset,10,i.has_more)}`;
     if (scroll) sh.scrollTop = 0;
     bindDownloads(card);
+    card.querySelectorAll("[data-watch]").forEach(button => {
+      button.onclick = () => {
+        const open = $('[data-watch][aria-expanded="true"]',card);
+        if (open) {
+          $("[data-player]",card)?.remove();
+          open.setAttribute("aria-expanded","false");
+          open.innerHTML = icon("play","s accent")+t("source_play");
+          if (open === button) return;
+        }
+        const clip = i.clips.find(c => c.id === +button.dataset.watch);
+        const player = document.createElement("video");
+        player.className = "player";
+        player.dataset.player = "";
+        player.playsInline = player.controls = true;
+        player.setAttribute("aria-label",t("part")+" "+clip.part);
+        if (clip.thumb) player.poster = clip.thumb;
+        player.onerror = () => {
+          const message = document.createElement("p");
+          message.className = "cap danger";
+          message.dataset.player = "";
+          message.textContent = t("source_unavailable");
+          player.replaceWith(message);
+        };
+        button.setAttribute("aria-expanded","true");
+        button.textContent = t("source_hide");
+        button.closest(".head").after(player);
+        player.src = clip.video;
+        player.play().catch(()=>{}); // Native controls remain available on devices requiring a second tap.
+        player.scrollIntoView({block:"nearest"});
+      };
+    });
+    const archive = $("[data-archive-view]",card);
+    if (archive) archive.onclick = () => archivePreview(card,path);
     card.querySelectorAll("[data-offset]").forEach(b => b.onclick = () => show(+b.dataset.offset,true));
     $("[data-reload]",card).onclick = () => show(offset);
     const restore = $("[data-restore]",card);
@@ -1873,7 +2207,7 @@ function bindDownloads(sh) {
 function downloadButtons(files) {
   if (!files?.length) return "";
   return `<div class="exports">${files.map(file => {
-    const size = file.size < 1048576 ? Math.ceil(file.size / 1024) + " KB" : (file.size / 1048576).toFixed(1) + " MB";
+    const size = fileSize(file.size);
     return `<a class="btn sm" download="${esc(file.name)}" href="${esc(file.url)}" rel="noreferrer">${icon("download","s accent")}
       <span>${t("file_" + file.kind)}<span class="tiny muted">${size}</span></span></a>`;
   }).join("")}</div>`;
@@ -2801,6 +3135,7 @@ async function statsSheet(days = 7) {
 /* ---------------------------------------------------------------- sheets */
 const stack = [];
 function openSheet(title, html) {
+  stack.at(-1)?.querySelectorAll("video").forEach(v => v.pause());
   const el = document.createElement("div"); el.className = "sheet";
   el.innerHTML = `<div class="bar"><button class="icon-btn" data-close aria-label="${t("close")}">${icon("back")}</button><h1 class="ellipsis">${esc(title)}</h1></div>${html}`;
   document.body.appendChild(el); stack.push(el); requestAnimationFrame(() => el.classList.add("open"));
@@ -2810,7 +3145,9 @@ function openSheet(title, html) {
   return el;
 }
 function closeSheet() {
-  const el = stack.pop(); if (!el) return;
+  const el = stack.at(-1); if (!el || (el.canClose && !el.canClose())) return;
+  stack.pop();
+  el.querySelectorAll("video").forEach(v => v.pause());
   el.classList.add("closing"); setTimeout(() => el.remove(), 170);
   const previous = stack.at(-1);
   if (previous) requestAnimationFrame(() => { if (stack.at(-1) === previous) previous.dispatchEvent(new Event("resume")); });
@@ -2869,6 +3206,7 @@ document.addEventListener("click", async (e) => {
       case "del-win": a.closest(".win").remove(); return;
       case "poll": { busy(a, true); const r = await api(`/api/app/channels/${id}/poll`, {body: {}}); busy(a, false); if (r.error) toast(r.error, true); else toast(r.added ? t("added_items", {n: r.added}) : t("no_new")); return; }
       case "add-url": return linkSheet(id);
+      case "phone": return phoneSheet(id);
       case "del-channel": if (!confirm(t("sure"))) return; await api(`/api/app/channels/${id}`, {method: "DELETE"}); toast(t("deleted")); closeSheet(); return viewChannels();
       case "del-account": if (!confirm(t("sure"))) return; await api(`/api/app/accounts/${id}`, {method: "DELETE"}); toast(t("deleted")); closeSheet(); return viewAccounts();
       case "del-preset": if (!confirm(t("sure"))) return; await api(`/api/app/presets/${id}`, {method: "DELETE"}); toast(t("deleted")); closeSheet(); closeSheet(); return presetsSheet();
@@ -2933,9 +3271,6 @@ document.addEventListener("change", async (e) => {
   }
   const mv = e.target.closest("[data-move]");
   if (mv) { try { await api(`/api/app/${mv.dataset.move}/${mv.dataset.id}/move`, {body: {profile_id: +mv.value}}); toast(t("saved")); S.channels._ok = false; await loadProfiles(); } catch (err) { fail(err); } return; }
-  const up = e.target.closest("[data-upload-ch]"); if (!up || !up.files[0]) return;
-  const fd = new FormData(); fd.append("file", up.files[0]); fd.append("title", up.files[0].name.replace(/\.[^.]+$/, "")); toast(t("loading"));
-  try { await api(`/api/app/channels/${up.dataset.uploadCh}/upload`, {body: fd}); toast(t("saved")); } catch (err) { fail(err); }
 });
 
 /* ---------------------------------------------------------------- start */

@@ -164,6 +164,8 @@ class Item(Base):
     error: Mapped[str] = mapped_column(Text, default="")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     retry_at: Mapped[int] = mapped_column(Integer, default=0)
+    # Failed preparation or upload extends retention without changing the next retry.
+    last_attempt_at: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[int] = mapped_column(Integer, default=now)
 
     clips = relationship("Clip", back_populates="item", cascade="all, delete-orphan",

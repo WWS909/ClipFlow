@@ -60,12 +60,34 @@ You can also send the bot up to 30 links in one message. Choosing a channel queu
 
 Shorts, watch and youtu.be links with the same YouTube ID count as one source. TikTok short links only expose a share code before download. The preview can match identical codes. Processing also checks for identical files.
 
+### Upload videos from your device
+
+<p>
+<img src="docs/screenshots/phone.png" width="215" alt="Choose files and edit titles">
+<img src="docs/screenshots/archive.png" width="215" alt="Review archive contents and watch individual parts">
+</p>
+
+1. Open **Channels → From device**. Choose a channel and review accounts, approval mode and duration limit. Add a destination in channel settings if none is listed.
+2. Select **Choose videos**. Pick up to 10 files, each up to 1024 MB. Edit titles or remove files before starting. **Upload** shows the number ready to transfer.
+3. Keep the app open. It uploads one file at a time. **Pause after file** lets the current transfer finish. Select **Continue** to send the remaining videos. Review any changed channel settings before continuing.
+4. If the connection drops, select **Continue** in the same window. The app checks whether the server accepted the file. It recovers a completed upload without resending it. A partial file starts over. If you closed the window, check **Queue → Sources** before selecting files again.
+
+Open an accepted item directly from the list. A broken or overlong file gets its own error while the other videos continue. TikTok Direct Post still requires individual confirmation in the Mini App.
+
 ### Find a video you already added
 
 Open **Queue → Sources**. Filter by channel or processing state, or search by title or link. Selecting **Already in channel** during import opens the existing video and preserves your other selections.
 
 - **Skipped a video by mistake?** Select **Skipped**, open the video and choose **Return to queue**. Review the destinations before confirming. The current channel settings apply, including automatic scheduling. If an upload is missing, the video is too long or there are no destinations, the card explains how to proceed.
 - **Need a specific part?** The source card shows ten parts per page in order. Select an account to open its post. You can also download the MP4 and cover for a part with no posts while the files are still on the server.
+
+### Download all parts and captions
+
+Open a source and select **Watch** for a single part or **All parts in one ZIP**. Check the number of videos, covers and captions, then select **Download ZIP**. The archive spans all pages of this source. The app flags missing parts before download.
+
+- Each available part has its own folder with `video.mp4` and, if available, `cover.jpg`. Per-account folders contain `caption.txt` and, for YouTube, `title.txt`. All text is UTF-8. The `manifest.json` file lists parts, accounts and filenames. The raw input is excluded.
+- The link lasts one hour. Refresh the contents if files, captions or access change. Finish downloading before extracting the ZIP. The server streams the archive without making an extra copy of the media on disk. Interrupted ZIP transfers restart from the beginning. Individual MP4s are available for unreliable connections.
+- The source shows what keeps files on the server or when cleanup may first remove them. Any pending post or outstanding review protects all parts. A failed render or upload renews the retention period. Source history remains after cleanup.
 
 ## Destinations and approval
 

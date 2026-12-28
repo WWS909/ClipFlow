@@ -21,7 +21,7 @@ from pathlib import Path
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session, aliased
 
-from . import core, direct, montage, scheduler, sources, tg, video_links
+from . import core, direct, montage, retention, scheduler, sources, tg, video_links
 from .config import settings as env
 from .db import lock_schedule
 from .models import Account, Asset, Channel, ChannelCheck, ChannelTarget, Clip, Item, Post, Preset, now
@@ -239,6 +239,7 @@ def process_item(db: Session, item: Item) -> list[Clip]:
             item.duration = montage.probe(item.raw_path).duration
         if ch.max_duration and item.duration and item.duration > ch.max_duration:
             item.status = "skipped"
+            item.last_attempt_at = now()  # allow another try after changing the duration limit
             item.error = f"longer than {ch.max_duration}s"
             db.commit()
             return []
@@ -294,6 +295,7 @@ def process_item(db: Session, item: Item) -> list[Clip]:
             return []
         ch = db.get(Channel, item.channel_id)
         item.error = (str(e) or e.__class__.__name__)[:1000]
+        item.last_attempt_at = now()
         if item.attempts >= 3 or isinstance(e, montage.MontageError):
             item.status = "failed"
             db.commit()
@@ -917,6 +919,7 @@ def _deliver_claimed(db: Session, pid: int, ch: Channel, destination: tuple) -> 
             raise uploaders.UploadError(f"{type(e).__name__}: upload interrupted. Check before retrying.",
                                         uncertain=True) from e
     except uploaders.SessionExpired as e:
+        item.last_attempt_at = now()
         post.error = str(e)
         if post.tiktok_publish_id:
             post.status = "failed"
@@ -935,6 +938,8 @@ def _deliver_claimed(db: Session, pid: int, ch: Channel, destination: tuple) -> 
         db.commit()
         return False
     except uploaders.UploadError as e:
+        # The original slot may be months old after a queue or account pause.
+        item.last_attempt_at = now()
         post.error = str(e)[:1000]
         if post.error == "TikTok: auth_removed":
             acc.status, acc.status_note = "expired", post.error
@@ -1253,33 +1258,15 @@ def recover(db: Session) -> None:
     db.commit()
 
 
+def retention_info(db: Session, iid: int) -> dict | None:
+    """Earliest eligible second, or zero while another action is pending."""
+    return retention.info(db, iid, now())
+
+
 def cleanup(db: Session) -> int:
     """Keep the whole item while any part needs action, even on another account."""
-    days = max(1, core.get_int(db, "keep_days", 7))
     ts = now()
-    limit = ts - days * 86400
-    # The source may have waited weeks in the queue. Give a recent render,
-    # upload or ordinary failure the full retention window. A failure with an
-    # unknown outcome is actionable until reviewed or explicitly skipped.
-    protected = select(Clip.id).outerjoin(Post, Post.clip_id == Clip.id).where(
-        Clip.item_id == Item.id, or_(
-            Clip.created_at >= limit, Post.created_at >= limit,
-            Post.status.in_(("approval", "scheduled", "publishing")),
-            and_(Post.status == "failed", or_(
-                Post.scheduled_at >= limit, Post.needs_review.is_(True),
-                Post.error.ilike("%before retrying.%"))),
-            Post.published_at >= limit, Post.tiktok_sent_at >= limit,
-            Post.tiktok_checked_at >= limit,
-            and_(Post.status.in_(("failed", "draft")), Post.tiktok_publish_id != "",
-                 Post.tiktok_check_at > 0, Post.tiktok_check_until > ts),
-        )).correlate(Item).exists()
-    # Stream plain paths instead of loading the entire history and querying
-    # posts and clips separately for every item. Keep the history for dedupe.
-    files = select(Item.id, Item.raw_path, Clip.path, Clip.thumb).outerjoin(
-        Clip, Clip.item_id == Item.id).where(
-            Item.created_at < limit, Item.retry_at < limit,
-            Item.status.in_(("done", "failed", "skipped")), ~protected,
-        ).order_by(Item.id).execution_options(yield_per=200)
+    limit = ts - retention.days(db) * retention.DAY
     removed = failures = 0
 
     def discard(path: Path, *, debug: bool = False) -> None:
@@ -1295,14 +1282,7 @@ def cleanup(db: Session) -> int:
         except OSError:
             failures += 1
 
-    previous = None
-    for item_id, raw, clip, thumb in db.execute(files):
-        if item_id != previous and raw:
-            discard(Path(raw))
-        previous = item_id
-        for path in (clip, thumb):
-            if path:
-                discard(Path(path))
+    retention.sweep(db, ts, limit, discard)
     for shot in core.debug_dir().glob("*.png"):
         discard(shot, debug=True)
     if failures:
