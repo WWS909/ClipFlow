@@ -1,5 +1,6 @@
 # Данные и секреты
 data/
+/backups/
 *.db
 *.sqlite
 *.sqlite3

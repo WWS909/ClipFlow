@@ -329,11 +329,18 @@ def normalize(src: Path, out: Path, cfg: dict, *, final: bool = False) -> Media:
         raise MontageError("nothing left after trimming the start and the end")
     if end and not m.duration:
         raise MontageError("cannot trim the end of a video with unknown duration")
+    return normalize_span(src, out, cfg, m, start, length, final=final)
+
+
+def normalize_span(src: Path, out: Path, cfg: dict, m: Media, start: float, length: float,
+                   *, final: bool, focus: int = 50, mute: bool = False) -> Media:
+    """Encode an already validated time range, shared by presets and the clip editor."""
     args = []
     if start:
         args += ["-ss", f"{start:.6f}"]
     args += ["-i", str(src)]
-    if not m.has_audio:
+    has_audio = m.has_audio and not mute
+    if not has_audio:
         args += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
     output_format = cfg.get("format", "vertical")
     # FFmpeg's force_original_aspect_ratio uses coded dimensions on older
@@ -359,7 +366,11 @@ def normalize(src: Path, out: Path, cfg: dict, *, final: bool = False) -> Media:
         # decoding a panoramic clip into an oversized off-screen raster.
         crop_w = min(w, max(1, round(h * VW / VH)))
         crop_h = min(h, max(1, round(w * VH / VW)))
-        fill = f"crop={crop_w}:{crop_h}:exact=1,scale={VW}:{VH}"
+        # The editor uses the same 0–100% position as CSS object-position.
+        position = ""
+        if output_format == "vertical_fill" and focus != 50:
+            position = f":x={round((w - crop_w) * focus / 100)}:y={round((h - crop_h) * focus / 100)}"
+        fill = f"crop={crop_w}:{crop_h}{position}:exact=1,scale={VW}:{VH}"
         fit = f"scale={VW}:{VH}:force_original_aspect_ratio=decrease"
         if fill_frame or not cfg.get("blur_background", True):
             geometry = fill if fill_frame else f"{fit},pad={VW}:{VH}:(ow-iw)/2:(oh-ih)/2:black"
@@ -370,13 +381,13 @@ def normalize(src: Path, out: Path, cfg: dict, *, final: bool = False) -> Media:
                   f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,fps={FPS}:start_time=0,format=yuv420p[v]")
     else:
         vf = f"{source}scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,fps={FPS}:start_time=0,format=yuv420p[v]"
-    audio_in = "0:a:0" if m.has_audio else "1:a:0"
+    audio_in = "0:a:0" if has_audio else "1:a:0"
     # Preserve a delayed soundtrack, extend a short one with silence and
     # stop at the last video frame, even if only the container has a length.
     af = f"[{audio_in}]aresample=44100:async=1:first_pts=0"
     if m.duration:
         af += f",atrim=duration={length:.6f}"
-    if m.has_audio and cfg.get("loudnorm", True):
+    if has_audio and cfg.get("loudnorm", True):
         af += ",loudnorm=I=-14:TP=-1.5:LRA=11,asetpts=N/SR/TB"
     af += ",apad[a]"
     args += ["-filter_complex", f"{vf};{af}", "-map", "[v]", "-map", "[a]", "-shortest"]

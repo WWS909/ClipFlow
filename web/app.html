@@ -385,6 +385,62 @@ a.btn { color:var(--text); text-decoration:none; }
 #post-slot button[type=submit] { margin-top:12px; width:100%; }
 #post-slot-result:not(:empty) { margin:12px 0 2px; overflow-wrap:anywhere; }
 .slot-zones { padding: 4px 0 12px; }
+/* Private exports */
+.cut-action { margin-top:8px; min-height:40px; font-size:14px; }
+.cut-stage { display:flex; justify-content:center; height:clamp(170px,26vh,350px); background:#000; margin:10px 0; border-radius:var(--r-md); overflow:hidden; }
+.cut-frame { position:relative; width:100%; height:100%; overflow:hidden; }
+.cut-frame:not([data-layout=keep]) { aspect-ratio:9/16; width:auto; }
+.cut-frame canvas, .cut-frame video { position:absolute; width:100%; height:100%; inset:0; object-fit:contain; }
+.cut-frame canvas { display:none; }
+.cut-frame[data-layout=blur] canvas { display:block; filter:blur(10px); transform:scale(1.18); }
+.cut-frame[data-layout=fill] video { object-fit:cover; }
+.cut-transport { gap:6px; }
+.cut-transport .btn { width:40px; height:40px; flex:none; padding:0; }
+#cut-position { padding:0 3px; font-size:12px; line-height:1.4; }
+#cut-position span { display:block; color:var(--muted); font-size:11px; }
+#cut-length { white-space:nowrap; }
+.cut-timeline { height:40px; position:relative; margin:2px 0 4px; }
+.cut-timeline .cut-selection { position:absolute; inset:12px 0; border-radius:6px; background:linear-gradient(to right,var(--line-2) var(--a),var(--accent) var(--a) var(--b),var(--line-2) var(--b)); }
+.cut-timeline i { position:absolute; left:clamp(1%,var(--c),99%); height:8px; width:8px; top:1px; transform:translateX(-50%) rotate(45deg); background:var(--accent-text); border-radius:1px; }
+.cut-timeline input { appearance:none; position:absolute; inset:0; width:100%; margin:0; background:none; cursor:ew-resize; }
+.cut-timeline input::-webkit-slider-thumb { appearance:none; height:26px; width:6px; background:#fff; border-radius:5px; box-shadow:0 0 0 1px #0009,0 2px 6px #0007; }
+.cut-timeline input::-moz-range-thumb { height:26px; width:6px; background:#fff; border:1px solid #0009; border-radius:5px; }
+.cut-points { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+.cut-point { padding:8px; background:var(--panel); border:1px solid var(--line); border-radius:var(--r-md); }
+.cut-point label { font-size:12px; color:var(--muted); }
+.cut-point input { display:block; width:100%; margin:2px 0 8px; font:16px var(--mono); color:var(--text); border:0; background:none; padding:4px 0; }
+.cut-point input::-webkit-inner-spin-button { appearance:none; }
+.cut-point button { font-size:12px!important; width:100%; padding:0 3px!important; background:var(--panel-2); }
+.cut-presets, #cut-format, #cut-editor .list { margin-top:10px; }
+.cut-presets .btn { padding:0 8px; }
+#cut-editor .field[hidden] { display:none; }
+#cut-editor [role=alert]:not(:empty) { margin-bottom:8px; }
+#cut-job .player { margin-top:14px; max-height:48vh; }
+#cut-job .next { padding:16px; }
+#cut-job [role=status] .spin { border-color:var(--line-2); border-top-color:var(--accent-text); }
+/* Publication cohorts and measured statistics */
+#insights [data-seg] + input + [data-seg] { margin-top:8px; }
+#insights[aria-busy] { opacity:.65; }
+#insights .btn { padding:0 12px; }
+.ins-dates { margin:14px 3px 10px; }
+.ins-tiles { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.ins-tiles button { background:var(--panel); border:1px solid var(--line); border-radius:var(--r-md); padding:10px 12px; text-align:left; cursor:pointer; color:var(--muted); font-size:13px; }
+.ins-tiles button[aria-pressed=true] { border-color:var(--accent-text); background:color-mix(in srgb,var(--accent) 5%,var(--panel)); }
+.ins-tiles button b { display:block; font:600 22px var(--mono); color:var(--text); margin:4px 0; overflow-wrap:anywhere; }
+.ins-tiles button .mono { font-size:12px; }
+.ins-graph { margin-top:10px; padding:14px; }
+.ins-graph .row + .row { margin-top:4px; }
+.ins-bars-box { position:relative; height:116px; margin:12px 0 6px; }
+#ins-bars { display:flex; align-items:flex-end; gap:1px; height:100%; justify-content:space-between; background:linear-gradient(to top, var(--line) 1px,transparent 1px) 0 100%/100% 33.333%; }
+#ins-bars i { flex:1; background:var(--accent-text); opacity:.55; border-radius:4px 4px 1px 1px; }
+#ins-bars i.zero { background:var(--muted); }
+#ins-bars i.unknown { background:var(--line-2); }
+#ins-bars i.picked { opacity:1; box-shadow:0 0 0 1px var(--accent-text); }
+#ins-day { width:100%; height:100%; margin:0; position:absolute; inset:0; cursor:ew-resize; opacity:0; }
+.ins-bars-box:focus-within { outline:1px solid var(--line-2); outline-offset:3px; }
+#ins-readout { border-top:1px solid var(--line); padding-top:10px; margin-top:10px; }
+#ins-readout .row { gap:6px; flex-wrap:wrap; }
+#ins-readout .tiny { min-height:1.5em; }
 </style>
 </head>
 <body>
@@ -403,6 +459,9 @@ a.btn { color:var(--text); text-decoration:none; }
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4L12 4z"/><path d="M12 10v4.5M12 17.2v.1"/></symbol>
     <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="16" rx="3"/><path d="M8 3v4M16 3v4M4 10h16M8 14h1M12 14h1M16 14h1M8 17.5h1M12 17.5h1"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-cut" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="m8.2 8.2 12.3 12.3M8.2 15.8 20.5 3.5"/></symbol>
+    <symbol id="i-previous-frame" viewBox="0 0 24 24"><path d="M18 5.5v13L8 12zM5 5.5v13"/></symbol>
+    <symbol id="i-next-frame" viewBox="0 0 24 24"><path d="M6 5.5v13L16 12zM19 5.5v13"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
     <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5.5v13M15 5.5v13"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></symbol>
@@ -458,6 +517,22 @@ ru: {
   montage: "Монтаж", no_montage: "Без монтажа", schedule: "Расписание", windows: "Когда можно публиковать",
   add_window: "Ещё промежуток", per_day: "В день на аккаунт", gap: "Пауза между постами, мин", jitter: "Случайный разброс, мин",
   yt_options: "Для YouTube", visibility: "Видимость", public: "Открытый", unlisted: "По ссылке", private: "Закрытый",
+  cut_new:"Создать фрагмент", cut_list:"Мои фрагменты", cut_empty:"Открой готовый ролик в очереди и нажми «Создать фрагмент».",
+  cut_private:"Только твои экспорты за последние сутки. Скачать файлы можешь только ты или тот, кому ты передал ссылку.",
+  cut_back:"Предыдущий кадр", cut_forward:"Следующий кадр",
+  cut_start:"Начало, с", cut_end:"Конец, с", cut_cover:"Обложка, с", cut_here:"Сюда", cut_seek:"Позиция в видео", cut_reset:"Сбросить",
+  cut_fill:"Обрезка 9:16", cut_blur:"Фон 9:16", cut_focus:"Положение кадра", cut_mute:"Отключить звук", cut_submit:"Собрать MP4",
+  cut_hint:"Передвинь ползунок и нажми «Сюда» под нужным полем. До 3 минут. Исходник и очередь останутся без изменений.",
+  cut_no_player:"Этот браузер не открыл видео. Время можно указать в секундах.", cut_result:"Фрагмент", cut_ready:"Готово", cut_failed:"Ошибка",
+  cut_queued:"В очереди на монтаж", cut_rendering:"Идёт монтаж", cut_background:"Можешь закрыть экран. Результат появится в «Ещё → Мои фрагменты».",
+  cut_until:"Скачать до {time}", cut_again:"Изменить", cut_reconnect:"Проверяю состояние…", cut_confirm:"Удалить этот фрагмент? Исходник сохранится.",
+  cut_error_range:"Проверь время начала и конца. Длительность от 1 до 180 секунд.", cut_error_cover:"Выбери обложку внутри фрагмента.",
+  cut_error_missing:"Файл больше недоступен.", cut_error_changed:"Видео изменилось. Открой редактор заново.", cut_error_busy:"Уже готовятся три фрагмента этого ролика.",
+  cut_error_storage:"Не удалось сохранить видео. Проверь свободное место.", cut_error_source:"Не удалось прочитать исходный файл.",
+  cut_error_access:"Проверь доступ к профилю.", cut_error_render:"Не удалось собрать фрагмент. Попробуй ещё раз.",
+  ins_likes:"Лайки", ins_comments:"Комментарии", ins_posts:"Публикации", ins_90:"90 дней", ins_day:"День публикации", ins_coverage:"Есть данные у {n} из {m}",
+  ins_note:"Сумма показателей роликов, вышедших в выбранные даты. Проценты сравнивают с предыдущим периодом. Прочерк означает, что данных для расчёта не хватает.",
+  ins_platforms:"По площадкам", ins_average:"В среднем", ins_measure:"Обновить", ins_updated:"Обновлено публикаций · {n}",
   phone_title:"Загрузка видео", phone_pick:"Выбрать видео", phone_videos:"Файлы", phone_name:"Название видео", phone_remove:"Убрать из списка",
   phone_help:"До {n} видео за раз, до {size} МБ каждое. Названия можно изменить перед загрузкой.",
   phone_keep:"Оставь приложение открытым. Файлы загружаются по очереди.", phone_start:"Загрузить · {n}", phone_resume:"Продолжить · {n}",
@@ -717,6 +792,22 @@ en: {
   montage: "Montage", no_montage: "No montage", schedule: "Schedule", windows: "When posting is allowed",
   add_window: "Another range", per_day: "Per day per account", gap: "Gap between posts, min", jitter: "Random shift, min",
   yt_options: "For YouTube", visibility: "Visibility", public: "Public", unlisted: "Unlisted", private: "Private",
+  cut_new:"Create a clip", cut_list:"My clips", cut_empty:"Open a finished video in the queue and tap Create a clip.",
+  cut_private:"Your exports from the last 24 hours. Only you and anyone you share a download link with can download them.",
+  cut_back:"Previous frame", cut_forward:"Next frame",
+  cut_start:"Start, s", cut_end:"End, s", cut_cover:"Cover, s", cut_here:"Set here", cut_seek:"Video position", cut_reset:"Reset",
+  cut_fill:"Crop 9:16", cut_blur:"Blur 9:16", cut_focus:"Frame position", cut_mute:"Mute video", cut_submit:"Export MP4",
+  cut_hint:"Scrub the video and tap Set here below a field. Up to 3 minutes. Your original video and queue stay unchanged.",
+  cut_no_player:"This browser cannot play the video. You can enter times in seconds.", cut_result:"Clip", cut_ready:"Ready", cut_failed:"Failed",
+  cut_queued:"Waiting for the editor", cut_rendering:"Rendering", cut_background:"You can close this screen. Find the result in More → My clips.",
+  cut_until:"Download until {time}", cut_again:"Edit", cut_reconnect:"Checking progress…", cut_confirm:"Delete this export? The original will be kept.",
+  cut_error_range:"Check the start and end. Choose 1 to 180 seconds.", cut_error_cover:"Choose a cover inside the clip.",
+  cut_error_missing:"This file is no longer available.", cut_error_changed:"The video changed. Reopen the editor.", cut_error_busy:"Three clips are already being prepared for this video.",
+  cut_error_storage:"Could not save the video. Check free space.", cut_error_source:"Cannot read the source file.",
+  cut_error_access:"Check your profile access.", cut_error_render:"Could not render the clip. Try again.",
+  ins_likes:"Likes", ins_comments:"Comments", ins_posts:"Posts", ins_90:"90 days", ins_day:"Publication date", ins_coverage:"Measured {n} of {m}",
+  ins_note:"Totals for videos published on the selected dates. Percentages compare with the previous period. A dash indicates insufficient data.",
+  ins_platforms:"By platform", ins_average:"Average", ins_measure:"Refresh", ins_updated:"Posts updated · {n}",
   phone_title:"Upload videos", phone_pick:"Choose videos", phone_videos:"Files", phone_name:"Video title", phone_remove:"Remove from list",
   phone_help:"Up to {n} videos at a time, {size} MB each. You can edit titles before uploading.",
   phone_keep:"Keep this app open. Videos upload one at a time.", phone_start:"Upload · {n}", phone_resume:"Continue · {n}",
@@ -1116,7 +1207,7 @@ async function viewAir() {
     <button class="item list" data-act="group" style="margin-top:10px">${icon("chat", "s")}
       <div class="grow"><div>${t("group")}</div><div class="sub">${t(h.group_connected ? "group_on" : "group_none")}</div></div>${icon("chev", "chev")}</button>
     ${farmHealth(h.health, h.accounts)}
-    <button class="item list" data-act="stats" style="margin-top:10px">${icon("air", "s")}<span class="grow small muted">${t("week_views")}</span><span class="mono">${num(h.views_week)}</span>${icon("chev", "chev")}</button>
+    <button class="item list" data-act="stats" style="margin-top:10px">${icon("air", "s")}<span class="grow small muted">${t("week_views")}</span><span class="mono">${h.measured_week ? num(h.views_week) : "—"}</span>${icon("chev", "chev")}</button>
     ${rail ? `<div class="section"><div class="head"><h2>${t("today_rail")}</h2></div><div class="rail">${rail}</div></div>` : ""}
     ${recent ? `<div class="section"><div class="head"><h2>${t("recent")}</h2></div><div class="rail">${recent}</div></div>` : ""}
     ${!h.channels ? `<div class="section"><div class="list"><div class="empty"><h2>${t("no_channels")}</h2><p>${t("no_channels_hint")}</p><div style="margin-top:14px"><button class="btn primary" data-act="new-channel">${icon("plus", "s")}${t("new_channel")}</button></div></div></div></div>` : ""}
@@ -2061,6 +2152,283 @@ function sourcePager(offset,size,more) {
     <button class="btn" data-offset="${offset+size}" ${more ? "" : "disabled"}>${t("queue_next")}</button></div>`;
 }
 
+/* ---------------------------------------------------------------- private clip editor */
+const cutTime = ms => `${Math.floor(ms/60000)}:${String(Math.floor(ms/1000)%60).padStart(2,"0")}.${String(ms%1000).padStart(3,"0")}`;
+const cutActive = job => job.status === "queued" || job.status === "rendering";
+function cutMessage(code) {
+  return ["range","source","changed","cover","storage","access","busy","missing"].includes(code)
+    ? t("cut_error_"+code) : t("cut_error_render");
+}
+function cutButton(id) {
+  return can("editor") ? `<button class="btn block cut-action" data-cut="${id}">${icon("cut","s accent")}${t("cut_new")}</button>` : "";
+}
+
+async function cutSheet(cid, previous=null) {
+  const sh = openSheet(t("cut_new"),'<div class="wrap" id="cut-editor"><div class="skeleton"></div></div>');
+  const path = "/api/app/clips/"+cid+"/edit", el = $("#cut-editor",sh), q = selector => $(selector,el);
+  let src;
+  try { src = await api(path); }
+  catch (e) { el.textContent = e.status === 410 || e.status === 404 ? t("cut_error_missing") : e.message; return; }
+  if (stack.at(-1) !== sh) return;
+  let total = src.duration_ms, min = Math.min(total,src.min_ms), layout = previous?.layout || "keep";
+  let start = previous?.start_ms || 0, end = previous?.end_ms || Math.min(total,src.max_ms);
+  let cover = previous?.cover_ms ?? Math.min(1000,Math.floor(end/2)), cursor = start;
+  const point = (name,label) => `<div class="cut-point"><label>${t(label)}
+    <input type="number" inputmode="decimal" name="${name}" min="0" step="0.001"></label>
+    <button class="btn sm" data-set="${name}">${t("cut_here")}</button></div>`;
+  el.innerHTML = `<div class="small muted ellipsis">${esc(src.title || "#"+src.id)}${src.parts > 1 ? " · "+src.part+"/"+src.parts : ""}</div>
+    <div class="cut-stage"><div class="cut-frame">
+      <canvas width="90" height="160" aria-hidden="true"></canvas>
+      <video playsinline preload="metadata" src="${esc(src.video)}" poster="${esc(src.thumb)}"></video>
+    </div></div>
+    <div class="cut-transport row">
+      <button class="btn sm" data-step="-1" aria-label="${t("cut_back")}">${icon("previous-frame","s")}</button>
+      <button class="btn sm" data-play aria-label="${t("source_play")}">${icon("play","s")}</button>
+      <button class="btn sm" data-step="1" aria-label="${t("cut_forward")}">${icon("next-frame","s")}</button>
+      <span class="mono small grow" id="cut-position"></span><span id="cut-length" class="tag on"></span></div>
+    <div class="cut-timeline"><div class="cut-selection"></div><i></i>
+      <input type="range" name="cursor" min="0" value="0" step="1" aria-label="${t("cut_seek")}"></div>
+    <div id="cut-media-error" class="small muted" role="status"></div>
+    <div class="cut-points">${point("start","cut_start")}${point("end","cut_end")}${point("cover","cut_cover")}</div>
+    <div class="btns cut-presets">${[15,30,60].map(v=>`<button class="btn sm" data-span="${v}">${v} ${t("sec")}</button>`).join("")}
+      <button class="btn sm" data-reset>${t("cut_reset")}</button></div>
+    <div id="cut-format">${seg("cut_layout",layout,[["keep",t("keep")],["fill",t("cut_fill")],["blur",t("cut_blur")]])}</div>
+    <div class="list">
+      <label class="field" id="cut-focus"><span class="lbl">${t("cut_focus")}</span>
+        <input type="range" name="focus" min="0" max="100" step="1" value="${previous?.focus ?? 50}"></label>
+      ${sw("silent",previous?.mute || false,t("cut_mute"))}</div>
+    <p class="cap">${t("cut_hint")}</p>
+    <div class="links-actions"><div class="danger small" role="alert"></div><button class="btn primary block" data-create>${icon("cut","s")}${t("cut_submit")}</button></div>`;
+  const video = q("video"), frame = q(".cut-frame"), canvas=q("canvas"), ctx=canvas.getContext("2d");
+  const seek=q('[name="cursor"]'), track=q(".cut-timeline"), focus=q('[name="focus"]'), silent=q('[name="silent"]');
+  const pos=q("#cut-position"), submit=q("[data-create]"), alert=q("[role=alert]"), play=q("[data-play]");
+  const clamp = (v,lo,hi) => Math.min(hi,Math.max(lo,v));
+  const field = key => q(`input[name="${key}"]`);
+  function backdrop() {
+    if (layout !== "blur" || video.readyState < 2) return;
+    const w=video.videoWidth, h=video.videoHeight, scale=Math.max(90/w,160/h);
+    ctx.drawImage(video,(90-w*scale)/2,(160-h*scale)/2,w*scale,h*scale);
+  }
+  function display() {
+    frame.dataset.layout = layout;
+    q("#cut-focus").hidden = layout !== "fill";
+    video.style.objectPosition = layout === "fill" ? focus.value+"% "+focus.value+"%" : "50% 50%";
+    video.muted = silent.checked;
+    backdrop();
+  }
+  const frameAt = ms => Math.floor((ms+.5)*src.fps/1000);
+  el.querySelectorAll("[data-step]").forEach(b=>b.onclick=()=>{
+    video.pause();
+    seekTo(Math.round((frameAt(cursor)+Number(b.dataset.step))*1000/src.fps));
+  });
+  function seekTo(ms,write=true) {
+    cursor=clamp(ms,0,total);
+    seek.value=cursor;
+    pos.innerHTML=cutTime(cursor)+"<span>/ "+cutTime(total)+"</span>";
+    if (write && video.readyState >= 1 && total) {
+      // Use the same absolute frame grid and exclusive end as the exporter.
+      let frame=frameAt(cursor);
+      if (cursor>=start && cursor<=end) {
+        frame=clamp(frame,Math.round(start*src.fps/1000),Math.round(end*src.fps/1000)-1);
+      }
+      video.currentTime=clamp((frame+0.05)/src.fps,0,Math.max(0,total-1)/1000);
+    }
+  }
+  function draw() {
+    for (const [key,ms] of Object.entries({start,end,cover})) {
+      field(key).value=ms/1000;
+      field(key).max=total/1000;
+    }
+    seek.max=total;
+    q("#cut-length").textContent=(end-start)/1000+" "+t("sec");
+    const pct = v => (total ? 100*v/total : 0)+"%";
+    track.style.setProperty("--a",pct(start));
+    track.style.setProperty("--b",pct(end));
+    track.style.setProperty("--c",pct(cover));
+    submit.disabled = total <= 0;
+    el.querySelectorAll("[data-span]").forEach(b => b.disabled = +b.dataset.span*1000 > total);
+    alert.textContent="";
+    seekTo(cursor,false);
+  }
+  function adjust(key,ms) {
+    video.pause();
+    const length=end-start;
+    if (key === "start") {
+      start=clamp(ms,0,total-min);
+      if (end < start+min) end=Math.min(total,start+Math.max(min,length));
+      end=Math.min(end,start+src.max_ms);
+    } else if (key === "end") {
+      end=clamp(ms,min,total);
+      start=clamp(start,Math.max(0,end-src.max_ms),end-min);
+    } else cover=ms;
+    cover=clamp(cover,start,end);
+    draw();
+    seekTo(key === "start" ? start : key === "end" ? end : cover);
+  }
+  ["start","end","cover"].forEach(key=>{
+    field(key).onchange=e=>{
+      const n=e.target.valueAsNumber;
+      if (!Number.isFinite(n) || n < 0 || n*1000 > total) {
+        draw(); alert.textContent=t("cut_error_range"); return;
+      }
+      adjust(key,Math.round(n*1000));
+    };
+    q(`[data-set="${key}"]`).onclick=()=>adjust(key,cursor);
+  });
+  el.querySelectorAll("[data-span]").forEach(b=>b.onclick=()=>{
+    const length=+b.dataset.span*1000;
+    start=Math.min(start,total-length);
+    adjust("end",start+length);
+  });
+  q("[data-reset]").onclick=()=>{
+    video.pause();
+    start=0;end=Math.min(total,src.max_ms);cover=Math.min(1000,Math.floor(end/2));
+    draw();seekTo(0);
+  };
+  seek.oninput=()=>{video.pause(); seekTo(+seek.value);};
+  q("#cut-format").onclick=e=>{
+    const b=e.target.closest("[data-v]");
+    if (b) {layout=b.dataset.v;display();}
+  };
+  focus.oninput=silent.onchange=display;
+  video.onseeked=video.onloadeddata=backdrop;
+  video.onloadedmetadata=()=>{
+    if (!total && Number.isFinite(video.duration)) {
+      total=Math.round(video.duration*1000);min=Math.min(total,src.min_ms);
+      end=clamp(previous?.end_ms ?? src.max_ms,min,total);
+      start=clamp(start,Math.max(0,end-src.max_ms),end-min);
+      cover=clamp(previous?.cover_ms ?? Math.min(1000,Math.floor(end/2)),start,end);
+      draw();
+    }
+    if (cursor) seekTo(cursor);
+  };
+  if (video.readyState >= 1) video.onloadedmetadata();
+  let frameRequest;
+  video.ontimeupdate=()=>{
+    if (video.paused) return;
+    const current=Math.round(video.currentTime*1000);
+    if (current >= end) {video.pause();seekTo(end);}
+    else seekTo(current,false);
+    backdrop();
+  };
+  function watchFrame() {
+    if (video.paused || !video.requestVideoFrameCallback) return;
+    frameRequest=video.requestVideoFrameCallback((_,meta)=>{
+      if (video.paused) return;
+      const nextFrame=Math.round(meta.mediaTime*src.fps)+1;
+      if (nextFrame>=Math.round(end*src.fps/1000)) {
+        video.pause();seekTo(end);backdrop();
+      } else {
+        seekTo(Math.round(meta.mediaTime*1000),false);backdrop();watchFrame();
+      }
+    });
+  }
+  video.onplay=()=>{
+    play.innerHTML=icon("pause","s");play.setAttribute("aria-label",t("pause"));
+    watchFrame();
+  };
+  video.onpause=()=>{
+    if (frameRequest!=null) video.cancelVideoFrameCallback?.(frameRequest);
+    play.innerHTML=icon("play","s");play.setAttribute("aria-label",t("source_play"));
+  };
+  video.onerror=()=>{q("#cut-media-error").textContent=t("cut_no_player");play.disabled=true;};
+  if (video.error) video.onerror();
+  video.onclick=play.onclick=async()=>{
+    if (!video.paused) return video.pause();
+    if (cursor < start || cursor >= end) seekTo(start);
+    try { await video.play(); } catch (_) {q("#cut-media-error").textContent=t("cut_no_player");}
+  };
+  display();draw();
+  submit.onclick=async()=>{
+    if (submit.disabled) return;
+    video.pause(); busy(submit,true);el.inert=true;
+    try {
+      const job=await api(path,{body:{start_ms:start,end_ms:end,cover_ms:cover,stamp:src.stamp,
+        layout,focus:+focus.value,mute:silent.checked}});
+      if (stack.at(-1)===sh) cutResult(job);
+    } catch (e) {alert.textContent=cutMessage(e.detail);}
+    finally { busy(submit,false);el.inert=false; }
+  };
+}
+
+function cutResult(job) {
+  const sh=openSheet(t("cut_result"),'<div class="wrap" id="cut-job"></div>');
+  const el=$("#cut-job",sh), path="/api/app/edits/"+job.id;
+  let timer, removing=false;
+  function poll() {
+    clearTimeout(timer);
+    timer=setTimeout(async()=>{
+      if (stack.at(-1)!==sh || removing) return;
+      try {job=await api(path); if (stack.at(-1)===sh && !removing) draw();}
+      catch(e) {
+        if (e.status===404) {el.textContent=t("cut_error_missing");return;}
+        const state=$("[role=status]",el);
+        if (state) state.textContent=t("cut_reconnect");
+        poll();
+      }
+    },1800);
+  }
+  function draw() {
+    const cfg=job.settings, ready=job.status==="ready", active=cutActive(job);
+    el.innerHTML=`<h2 class="source-title">${esc(job.title || "#"+job.clip_id)}</h2>
+      <div class="cap mono">${cutTime(cfg.start_ms)} – ${cutTime(cfg.end_ms)} · ${t(cfg.layout==="keep"?"keep":"cut_"+cfg.layout)}</div>
+      ${active ? `<div class="next section"><div class="row" role="status"><span class="spin"></span>${t("cut_"+job.status)}</div>
+        <p class="cap">${t("cut_background")}</p></div>`
+       : ready ? `<video class="player" controls playsinline preload="metadata" src="${esc(job.video)}" poster="${esc(job.files[1].url)}"></video>
+        ${downloadButtons(job.files)}
+        <p class="cap">${job.info.width} × ${job.info.height} · ${dur(job.info.duration)} · ${t("cut_until",{time:when(job.expires_at)})}</p>`
+       : `<p class="section danger">${cutMessage(job.error)}</p>`}
+      <div class="btns section">
+        ${active ? `<button class="btn" data-hide>${t("close")}</button>` : `<button class="btn" data-again>${icon("cut","s")}${t("cut_again")}</button>`}
+        <button class="btn danger" data-drop>${icon("trash","s")}${t(active?"cancel":"delete")}</button>
+      </div>`;
+    bindDownloads(el);
+    if (active) { $("[data-hide]",el).onclick=closeSheet; poll(); }
+    else $("[data-again]",el).onclick=()=>{
+      closeSheet();
+      if (!stack.at(-1)?.querySelector("#cut-editor")) cutSheet(job.clip_id,job.settings);
+    };
+    $("[data-drop]",el).onclick=async e=>{
+      if (!confirm(t("cut_confirm"))) return;
+      removing=true;clearTimeout(timer);busy(e.currentTarget,true);
+      try {
+        await api(path,{method:"DELETE"});
+        if (stack.at(-1)===sh) {closeSheet();toast(t("deleted"));}
+      } catch (err) { removing=false;draw();fail(err); }
+    };
+  }
+  sh.addEventListener("resume",()=>{if(cutActive(job))poll();});
+  draw();
+}
+
+function myCuts() {
+  const sh=openSheet(t("cut_list"),`<div class="wrap"><p class="cap">${t("cut_private")}</p><div id="cut-list" class="section"></div></div>`);
+  const list=$("#cut-list",sh);
+  let offset=0, version=0, timer;
+  async function load(start) {
+    clearTimeout(timer);
+    if (sh!==stack.at(-1)) return;
+    const rev=++version;
+    try {
+      const data=await api("/api/app/edits?offset="+start);
+      if (rev!==version || stack.at(-1)!==sh) return;
+      if (!data.rows.length && start>0) return load(Math.max(0,start-10));
+      offset=start;
+      list.innerHTML=`<div class="list">${data.rows.length ? data.rows.map((r,i)=>`<button class="item" data-result-id="${i}">
+        ${r.status==="ready"?icon("play","accent"):icon(r.status==="failed"?"alert":"clock",r.status==="failed"?"danger":"muted")}
+        <div class="grow"><div class="ellipsis">${esc(r.title || "#"+r.clip_id)}</div>
+        <div class="sub">${t("cut_"+r.status)} · ${cutTime(r.settings.end_ms-r.settings.start_ms)} · ${when(r.created_at)}</div></div>
+        ${icon("chev","chev")}</button>`).join("") : `<div class="empty">${t("cut_empty")}</div>`}</div>
+        ${sourcePager(offset,10,data.more)}`;
+      list.querySelectorAll("[data-result-id]").forEach(b=>b.onclick=()=>cutResult(data.rows[+b.dataset.resultId]));
+      list.querySelectorAll("[data-offset]").forEach(b=>b.onclick=()=>load(+b.dataset.offset));
+      if (data.rows.some(cutActive)) timer=setTimeout(()=>load(offset),3500);
+    } catch(e) { list.textContent=e.message; }
+  }
+  sh.addEventListener("resume",()=>load(offset));
+  load(0);
+}
+
 function retentionText(info) {
   if (!info) return "";
   if (!info.after || info.reason === "eligible") return t("keep_"+info.reason);
@@ -2129,7 +2497,8 @@ function sourceSheet(trigger) {
         ${c.posts.length ? `<div class="list">${c.posts.map(p=>`<button class="item" data-post="${p.id}">
           <span class="grow ellipsis">${esc(p.account)}</span>${statusTag(p.status)}${icon("chev","chev")}</button>`).join("")}</div>`
           : `<p class="cap">${t("history_no_posts")}</p>`}
-        ${downloadButtons(c.files) || `<p class="cap">${t("history_removed")}</p>`}</div>`).join("")}
+        ${downloadButtons(c.files) || `<p class="cap">${t("history_removed")}</p>`}
+        ${c.video ? cutButton(c.id) : ""}</div>`).join("")}
       ${sourcePager(offset,10,i.has_more)}`;
     if (scroll) sh.scrollTop = 0;
     bindDownloads(card);
@@ -2229,11 +2598,12 @@ async function postSheet(id, p, statusMessage = "", captionDraft) {
     ${p.channel_name ? `<div class="small muted ellipsis">${esc(p.channel_name)}</div>` : ""}
     ${p.video ? `<video class="player" src="${esc(p.video)}" controls playsinline preload="metadata" ${p.thumb ? `poster="${esc(p.thumb)}"` : ""}></video>` : ""}
     ${downloadButtons(p.files)}
+    ${p.video ? cutButton(p.clip_id) : ""}
     <div class="row" style="margin-top:14px">${statusTag(p.status)}<span class="small muted grow ellipsis">${esc(p.account)}${p.parts > 1 ? ` · ${t("part")} ${p.part}/${p.parts}` : ""} · ${dur(p.duration)}</span>
       <span class="mono small">${p.status === "published" ? when(p.published_at) : p.scheduled_at ? when(p.scheduled_at) : ""}</span></div>
     ${p.wait ? `<div class="notes"><div class="note">${icon("pause", "s")}${t("wait_" + p.wait)}</div></div>` : ""}
     ${p.tracking_tiktok_draft ? `<div class="notes"><div class="note">${t("tiktok_draft_tracking")}</div></div>` : ""}
-    ${p.status === "published" && !p.has_metrics ? `<p class="cap">${t("no_metrics")}</p>` : p.status === "published" ? `<div class="stats" style="grid-template-columns:repeat(3,1fr)"><button><b>${num(p.views)}</b><span>${t("views")}</span></button><button><b>${num(p.likes)}</b><span>${t("likes")}</span></button><button><b>${num(p.comments)}</b><span>${t("comments")}</span></button></div>` : ""}
+    ${p.status === "published" && !p.has_metrics ? `<p class="cap">${t("no_metrics")}</p>` : p.status === "published" ? `<div class="stats" style="grid-template-columns:repeat(3,1fr)"><button><b>${num(p.views)}</b><span>${t("views")}</span></button><button><b>${p.likes_known ? num(p.likes) : "—"}</b><span>${t("likes")}</span></button><button><b>${p.comments_known ? num(p.comments) : "—"}</b><span>${t("comments")}</span></button></div>` : ""}
     ${p.error ? `<div class="notes"><div class="note ${p.status === "failed" ? "bad" : ""}">${icon("alert", "s")}<div style="word-break:break-word">${esc(p.error)}${p.attempts ? `<div class="tiny muted" style="margin-top:4px">${p.attempts} ${t("attempts")}</div>` : ""}</div></div></div>` : ""}
     ${p.shot ? `<div class="section"><div class="head"><h2>${t("screenshot")}</h2></div><img src="${esc(p.shot)}" alt="" style="width:100%;border-radius:12px;border:1px solid var(--line)"></div>` : ""}
     ${p.checking_tiktok ? `<div class="notes"><div class="note">${icon("alert", "s")}${t("tiktok_checking")}</div></div>`
@@ -2753,7 +3123,7 @@ function viewMore() {
   const row = (act, ic, label, sub = "") => `<button class="item" data-act="${act}">${icon(ic)}<div class="grow"><div>${label}</div>${sub ? `<div class="sub">${sub}</div>` : ""}</div>${icon("chev", "chev")}</button>`;
   setView(`<div class="wrap"><h1>${t("more")}</h1>
     <div class="section"><div class="list">${row("profiles", "team", t("profiles"), curProfile() ? esc(curProfile().name) : t("all_profiles"))}</div></div>
-    <div class="section"><div class="list">${row("stats", "air", t("stats"))}${row("presets", "film", t("presets"))}${row("assets", "image", t("files"))}${row("history", "list", t("history"))}</div></div>
+    <div class="section"><div class="list">${can("editor") ? row("cuts","cut",t("cut_list")) : ""}${row("stats", "air", t("stats"))}${row("presets", "film", t("presets"))}${row("assets", "image", t("files"))}${row("history", "list", t("history"))}</div></div>
     <div class="section"><div class="list">${row("group", "chat", t("group"))}${row("team", "team", t("team"))}${row("settings", "gear", t("settings"))}${row("updates", "refresh", t("updates"), "v" + esc(S.me?.version || ""))}</div></div></div>`);
 }
 
@@ -3111,25 +3481,129 @@ async function updatesSheet() {
     ${u.available && !u.updater ? `<p class="cap">${t("no_updater")}</p>` : ""}<p class="cap mono">github.com/${esc(u.repo)}</p></div>`);
 }
 
-async function statsSheet(days = 7) {
-  let st; try { st = await api(`/api/app/stats?days=${days}`); } catch (e) { return fail(e); }
-  const max = Math.max(1, ...st.by_day.map(d => d.views));
-  const shown = st.by_day.slice(-Math.min(st.by_day.length, days > 14 ? 30 : 8));
-  const lbl = (d) => d.day.slice(8) + (days > 14 ? "" : "." + d.day.slice(5, 7));
-  const rows = (list) => list.map(x => `<div class="item"><div class="grow ellipsis">${esc(x.name)}<div class="sub">${x.posts} ${t("posts_n")}</div></div><span class="mono">${num(x.views)}</span></div>`).join("");
-  const bestAvg = st.banners.length ? st.banners[0].avg_views : 0;
-  const sh = openSheet(t("stats"), `<div class="wrap">${seg("sdays", days, [[7, t("days7")], [30, t("days30")]])}
-    <div class="stats" style="grid-template-columns:repeat(3,1fr)"><button><b>${num(st.total.views)}</b><span>${t("views")}</span></button><button><b>${num(st.total.likes)}</b><span>${t("likes")}</span></button><button><b>${st.total.posts}</b><span>${t("posts_n")}</span></button></div>
-    ${st.total.posts ? `<div class="section"><div class="head"><h2>${t("views_cap")}</h2></div><div class="list"><div class="bars">${shown.map(d => `<div class="b ${d.views ? "" : "zero"}" title="${d.views}"><span class="tiny mono muted">${d.views ? num(d.views) : ""}</span><i style="height:${Math.round(d.views / max * 100)}%"></i></div>`).join("")}</div>
-      <div class="bars-x">${shown.map(d => `<span>${lbl(d)}</span>`).join("")}</div></div></div>
-    ${st.top.length ? `<div class="section"><div class="head"><h2>${t("top_posts")}</h2></div><div class="list">${st.top.map(p => `<button class="item" data-post="${p.id}"><div class="grow ellipsis">${esc(p.title)}</div><span class="mono">${num(p.views)}</span></button>`).join("")}</div></div>` : ""}
-    ${st.banners.length ? `<div class="section"><div class="head"><h2>${t("ab_test")}</h2></div><div class="list">${st.banners.map(b => `<div class="item"><div class="grow ellipsis">${esc(b.name)}<div class="sub">${b.posts} ${t("posts_n")}</div></div>${b.avg_views === bestAvg && st.banners.length > 1 ? `<span class="tag on">${t("best")}</span>` : ""}<span class="mono">${num(b.avg_views)} <span class="tiny muted">${t("avg_views")}</span></span></div>`).join("")}</div></div>` : ""}
-    ${st.channels.length > 1 ? `<div class="section"><div class="head"><h2>${t("by_channel")}</h2></div><div class="list">${rows(st.channels)}</div></div>` : ""}
-    ${st.accounts.length > 1 ? `<div class="section"><div class="head"><h2>${t("by_account")}</h2></div><div class="list">${rows(st.accounts)}</div></div>` : ""}`
-    : `<div class="section"><div class="list"><div class="empty">${t("no_stats")}</div></div></div>`}
-    <p class="cap">${t("stats_hint")}</p>
-    ${can("editor") ? `<div class="section"><button class="btn block" data-act="stats-refresh">${icon("refresh", "s")}${t("refresh_stats")}</button></div>` : ""}</div>`);
-  sh.querySelector("[data-seg]").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { e.stopPropagation(); closeSheet(); statsSheet(+b.dataset.v); } });
+/* --------------------------------------------------------- publication statistics */
+const metricLabels = {views:"views_cap", likes:"ins_likes", comments:"ins_comments", posts:"ins_posts"};
+const metricCounts = {views:"measured", likes:"likes_measured", comments:"comments_measured"};
+function observed(bucket,key) {
+  if (key==="posts") return bucket.posts;
+  return bucket[metricCounts[key]] ? bucket[key] : null;
+}
+function statsSheet(days=7,platform="") {
+  const sh=openSheet(t("stats"),'<div class="wrap" id="insights"><div class="skeleton"></div></div>');
+  const el=$("#insights",sh);
+  let revision=0, selected="views", index=-1, st;
+  const exact = v => v==null ? "—" : v.toLocaleString(LANG==="ru" ? "ru-RU" : "en-GB");
+  const amount = (row,k) => observed(row,k)==null ? "—" : num(row[k]);
+  const shortDate = iso => iso.slice(8)+"."+iso.slice(5,7);
+  const interval = (a,b) => shortDate(a)+" – "+shortDate(b);
+  function tile(k) {
+    const diff=st.change[k], pct=diff==null ? "—" : (diff>0?"+":"")+diff.toLocaleString(LANG==="ru"?"ru-RU":"en-GB")+"%";
+    return `<button data-metric="${k}" aria-pressed="${selected===k}"><span>${t(metricLabels[k])}</span>
+      <b>${amount(st.total,k)}</b><span class="mono ${diff>0?"accent":diff<0?"danger":""}">${pct}</span></button>`;
+  }
+  function details() {
+    const row = st.by_day[index], key=selected;
+    const coverage = key==="posts" ? "" : t("ins_coverage",{n:row[metricCounts[key]],m:row.posts});
+    $("#ins-readout",el).innerHTML=`<div class="row"><span class="mono grow">${shortDate(row.day)}</span>
+      <b class="mono">${exact(observed(row,key))}</b><span class="small muted">${t(metricLabels[key])}</span></div>
+      <div class="tiny muted">${coverage}</div>`;
+    const bars=$("#ins-bars",el);
+    Array.from(bars.children).forEach((b,i)=>b.classList.toggle("picked",i===index));
+    $("#ins-day",el).value=index;
+    $("#ins-day",el).setAttribute("aria-valuetext",row.day+" · "+exact(observed(row,key)));
+  }
+  function chart() {
+    const key=selected;
+    const measured=st.total[metricCounts[key]];
+    const max=Math.max(1,...st.by_day.map(b=>observed(b,key) || 0));
+    const val=observed(st.total,key), before=observed(st.previous,key);
+    const bars=st.by_day.map(row=>{
+      const v=observed(row,key), height=v ? Math.max(4,v/max*100) : 2;
+      return `<i class="${v==null?"unknown":v===0?"zero":""}" style="height:${height}%"></i>`;
+    }).join("");
+    $("#ins-chart",el).innerHTML=`<div class="ins-tiles">${Object.keys(metricLabels).map(tile).join("")}</div>
+      <div class="list ins-graph">
+        <div class="row"><h2 class="grow">${t(metricLabels[key])}</h2><b class="mono">${exact(val)}</b></div>
+        <div class="row muted small"><span class="grow">${interval(st.previous_start,st.previous_end)}</span><span>${exact(before)}</span></div>
+        ${key!=="posts"?`<p class="tiny muted">${t("ins_coverage",{n:measured,m:st.total.posts})}</p>`:""}
+        <div class="ins-bars-box"><div id="ins-bars" aria-hidden="true">${bars}</div>
+          <input id="ins-day" type="range" min="0" max="${days-1}" step="1" aria-label="${t("ins_day")}"></div>
+        <div class="row tiny muted mono"><span class="grow">${shortDate(st.start)}</span>${shortDate(st.end)}</div>
+        <div id="ins-readout" aria-live="polite"></div>
+      </div>`;
+    $("#ins-day",el).oninput=e=>{index=+e.target.value;details();};
+    details();
+  }
+  function group(rows,title,banner=false) {
+    if (!rows.length) return "";
+    return `<div class="section"><div class="head"><h2>${t(title)}</h2><span class="tiny muted">${t(banner?"ins_average":"views_cap")}</span></div>
+      <div class="list">${rows.map(r=>`<div class="item"><div class="grow ellipsis">${esc(r.name)}
+        <div class="sub">${t("ins_coverage",{n:r.measured,m:r.posts})}</div></div>
+        <span class="mono">${banner?(r.avg_views==null?"—":num(r.avg_views)):amount(r,"views")}</span></div>`).join("")}</div></div>`;
+  }
+  function draw() {
+    const data=st;
+    index=days-1;
+    el.innerHTML=`${seg("sdays",days,[[7,t("days7")],[30,t("days30")],[90,t("ins_90")]])}
+      ${seg("splatform",platform,[["",t("all")],["tiktok","TikTok"],["youtube","YouTube"]])}
+      <div class="row ins-dates small"><span class="grow mono">${interval(data.start,data.end)}</span><span class="muted ellipsis">${esc(data.timezone)}</span></div>
+      <div id="ins-chart"></div>
+      <p class="cap">${t("ins_note")}</p>
+      <div class="btns section">
+        <a class="btn" rel="noreferrer" download="${esc(data.csv.name)}" href="${esc(data.csv.url)}">${icon("download","s accent")} CSV</a>
+        ${can("editor") ? `<button class="btn" data-measure>${icon("refresh","s")}${t("ins_measure")}</button>` : ""}
+      </div>
+      ${!data.total.posts ? `<div class="empty">${t("no_stats")}</div>` : ""}
+      ${data.top.length ? `<div class="section"><div class="head"><h2>${t("top_posts")}</h2></div>
+      <div class="list">${data.top.map((r,i)=>`<button class="item" data-post="${r.id}">
+        <span class="tiny mono muted">${i+1}</span><div class="grow"><div class="ellipsis">${esc(r.title || "#"+r.id)}</div>
+        <div class="sub ellipsis">${esc(r.account)}</div></div><span class="mono">${num(r.views)}</span></button>`).join("")}</div></div>`:""}
+      ${platform?"":group(data.platforms,"ins_platforms")}
+      ${group(data.channels,"by_channel")}${group(data.accounts,"by_account")}${group(data.banners,"ab_test",true)}
+      <p class="cap">${t("stats_hint")}</p>`;
+    chart();
+    bindDownloads(el);
+  }
+  async function load() {
+    const n=++revision;
+    el.setAttribute("aria-busy","true");
+    el.inert=true;
+    try {
+      const info=await api(`/api/app/stats?days=${days}&platform=${platform}`);
+      if (n!==revision || !sh.isConnected) return;
+      st=info;draw();
+    } catch(e) {
+      if (n===revision) el.innerHTML=`<p class="cap">${esc(e.message)}</p><button class="btn block section" data-retry>${t("retry")}</button>`;
+    } finally {
+      if (n===revision) {el.inert=false; el.removeAttribute("aria-busy");}
+    }
+  }
+  el.onclick=async e=>{
+    const b=e.target.closest("button");
+    if (!b) return;
+    if (b.matches("[data-v]")) {
+      e.stopPropagation();
+      if (b.closest("[data-seg]").dataset.seg==="sdays") days=+b.dataset.v;
+      else platform=b.dataset.v;
+      return load();
+    }
+    if (b.matches("[data-retry]")) return load();
+    if (b.matches("[data-metric]")) {
+      selected=b.dataset.metric;
+      chart();
+      $(`[data-metric="${selected}"]`,el).focus({preventScroll:true});
+    }
+    if (b.matches("[data-measure]")) {
+      busy(b,true);
+      const version=revision;
+      try {
+        const r=await api("/api/app/stats/refresh?platform="+platform,{body:{}});
+        if (version===revision && stack.at(-1)===sh) {toast(t("ins_updated",{n:r.updated})); await load();}
+      } catch(err) {fail(err);}
+      finally {busy(b,false);}
+    }
+  };
+  load();
 }
 
 /* ---------------------------------------------------------------- sheets */
@@ -3169,6 +3643,7 @@ document.addEventListener("click", async (e) => {
   const q = e.target.closest("[data-q]"); if (q) {
     if (q.dataset.q === "calendar") { queueFilter.date = ""; queueFilter.returnTab = "scheduled"; }
     S.qtab = q.dataset.q; queueFilter.channel = queueFilter.account = queueFilter.page = 0; queueFilter.search = ""; return go("queue"); }
+  const edit = e.target.closest("[data-cut]"); if (edit) return cutSheet(+edit.dataset.cut);
   const post = e.target.closest("[data-post]"); if (post) return postSheet(+post.dataset.post);
   const source = e.target.closest("[data-show-source]"); if (source) return sourceSheet(source);
   const ch = e.target.closest("[data-channel]"); if (ch) return channelSheet(+ch.dataset.channel);
@@ -3216,8 +3691,8 @@ document.addEventListener("click", async (e) => {
       case "tiktok-auth": { const r = await api(`/api/app/accounts/${id}/tiktok-auth`); if (tg && tg.openLink) tg.openLink(r.url); else window.open(r.url, "_blank"); return; }
       case "profiles": return profilesSheet();
       case "resume-acc": { if (S.accounts.find(x => x.id === id)?.hold_reason === "review" && !confirm(t("resume_confirm"))) return; await api(`/api/app/accounts/${id}/resume`, {body: {}}); toast(t("saved")); closeSheet(); S.accounts = await api("/api/app/accounts"); viewAccounts(); return accountSheet(id); }
+      case "cuts": return myCuts();
       case "stats": return statsSheet();
-      case "stats-refresh": { busy(a, true); const r = await api("/api/app/stats/refresh", {body: {}}); busy(a, false); toast(String(r.updated)); closeSheet(); return statsSheet(); }
       case "approve-all": { if (!confirm(t("approve_scope"))) return; busy(a, true); const r = await api(`/api/app/approve-all?channel=${queueFilter.channel}`, {body: {}}); toast(t("approved_toast") + " · " + r.approved); S.home = null; return viewQueue(); }
       case "source-history": return sourceHistorySheet();
       case "calendar-open":

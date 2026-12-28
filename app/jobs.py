@@ -13,7 +13,7 @@ import time
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import channel_checks, core, pipeline, safety, tg
+from . import channel_checks, core, edits, pipeline, safety, tg
 from .db import SessionLocal
 from .models import Account, now
 
@@ -49,6 +49,7 @@ def start() -> list[asyncio.Task]:
     jobs = [
         (30, job_poll, 10),
         (8, job_work, 15),
+        (3, job_edits, 2),
         (15, job_publish, 20),
         (6 * 3600, job_accounts, 120),
         (6 * 3600, job_cleanup, 600),
@@ -77,6 +78,16 @@ def job_work(db: Session) -> None:
         channel_checks.prepare_next(db)
     finally:
         CURRENT["work"] = ""
+        _locks["work"].release()
+
+
+def job_edits(db: Session) -> None:
+    # Share the montage worker to avoid starting a second FFmpeg render on a small VPS.
+    if not _locks["work"].acquire(blocking=False):
+        return
+    try:
+        edits.run_one(db)
+    finally:
         _locks["work"].release()
 
 
@@ -166,6 +177,7 @@ def job_accounts(db: Session) -> None:
 
 
 def job_cleanup(db: Session) -> None:
+    edits.cleanup(db)
     pipeline.cleanup(db)
     channel_checks.cleanup(db)
 

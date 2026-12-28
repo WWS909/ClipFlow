@@ -8,7 +8,7 @@ from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from . import core
-from .models import Clip, Item, Post
+from .models import Clip, ClipExport, Item, Post
 
 DAY = 86400
 HOLDS = ("", "queue", "review", "processing")
@@ -27,7 +27,10 @@ def _policy(db: Session, ts: int):
              Post.tiktok_check_at > 0, Post.tiktok_check_until > ts),
     )
     # MAX resolves competing reasons in a stable order across all destinations.
-    hold = case((Item.status.not_in(("done", "failed", "skipped")), 3),
+    editing = select(ClipExport.id).where(
+        ClipExport.clip_id == Clip.id, ClipExport.status.in_(("queued", "rendering")),
+        ClipExport.expires_at > ts).correlate(Clip).exists()
+    hold = case((or_(Item.status.not_in(("done", "failed", "skipped")), editing), 3),
                 (review, 2), (Post.status.in_(("approval", "scheduled", "publishing")), 1),
                 else_=0)
     greatest = func.max if db.get_bind().dialect.name == "sqlite" else func.greatest

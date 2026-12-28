@@ -40,7 +40,7 @@ gets its own topic in a group with Publish / Caption / Skip buttons.
   the page where an upload broke, **team roles**.
 - **No domain needed:** a temporary Cloudflare address the service follows by itself;
   or your domain, or an existing Caddy/nginx.
-- **Updates from GitHub** with a button, a backup and a rollback; yt-dlp updates weekly.
+- **Updates from GitHub** include an SQLite snapshot and code rollback. Back up PostgreSQL separately. yt-dlp updates weekly.
 
 ## Import a batch of videos
 
@@ -89,6 +89,16 @@ Open a source and select **Watch** for a single part or **All parts in one ZIP**
 - The link lasts one hour. Refresh the contents if files, captions or access change. Finish downloading before extracting the ZIP. The server streams the archive without making an extra copy of the media on disk. Interrupted ZIP transfers restart from the beginning. Individual MP4s are available for unreliable connections.
 - The source shows what keeps files on the server or when cleanup may first remove them. Any pending post or outstanding review protects all parts. A failed render or upload renews the retention period. Source history remains after cleanup.
 
+## Create a clip
+
+<img src="docs/screenshots/editor.png" width="230" alt="Select the start, end and cover frame">
+
+1. Open a finished video in the queue or select a part in **Queue → Sources**. Choose **Create a clip**. This requires editor access or higher.
+2. Scrub the video. Use the buttons beside Play to step one frame at a time. Tap **Set here** under the start, end or cover field. You can also enter seconds. Select 1 to 180 seconds and a frame within that range. For videos shorter than one second, select the whole video.
+3. Choose **Keep**, **Crop 9:16** with adjustable frame position, or **Blur 9:16** for a blurred background. Optionally mute the video, then select **Export MP4**.
+
+Rendering continues in the background. **More → My clips** lists only your jobs in the selected profile. The finished MP4 and JPEG are available for 24 hours after rendering. Anyone with a download link can use it for up to one hour. Deleting the clip or losing profile access disables the link. Exports leave the source and publication queue unchanged.
+
 ## Destinations and approval
 
 - Approval buttons on a post card apply to the displayed account. Save caption changes first. Reopen a post if another editor changed the text.
@@ -96,8 +106,6 @@ Open a source and select **Watch** for a single part or **All parts in one ZIP**
 - When adding a destination in the Mini App, enable **Include videos from the last 3 days** to include recent renders with files still available. It starts off and resets whenever the selection changes.
 - Removing a destination skips its pending approvals and scheduled uploads. Uploads in progress may finish. History and unresolved deliveries are retained.
 - If no slot fits the 60-day scheduling horizon, the clip waits for approval. Check the publication windows, daily limits and existing queue.
-
-On PostgreSQL, 0.5.0 automatically widens Telegram IDs for profiles, team members and approval chats. Back up large databases and choose a quiet period for the upgrade because type changes can temporarily lock tables. Existing SQLite databases require no type changes.
 
 ## Plan a series of videos
 
@@ -130,6 +138,14 @@ The plan accounts for channel hours, limits, spacing, existing reservations and 
 - Red marks a failure or a delay of at least five minutes. **Oldest delay** jumps to the earliest delayed day matching the current filters. Tap an entry for details.
 - Open a post and choose **Reschedule**. When device and schedule time zones differ, choose which clock to use. Tap **Find a time**, review both dates and confirm. ClipFlow rechecks the slot and opens the new date. Choose a time outside a skipped or repeated hour during clock changes.
 
+## Statistics and CSV
+
+<img src="docs/screenshots/insights.png" width="230" alt="Compare periods and inspect metrics by publication date">
+
+Open **More → Statistics**. Choose 7, 30 or 90 calendar days including today, then select a platform. Dates use the schedule time zone. Select a metric and move the slider under the chart. Each day shows the latest cumulative figures for videos published on that date.
+
+Percentages compare two consecutive periods of equal length. A dash indicates incomplete data or a zero baseline. Choose **CSV** for one row per published post in the selected profile and platform. Missing values stay blank. Keep the report link private. It expires after one hour or at local midnight, whichever comes first.
+
 ## Publishing safeguards
 
 <p>
@@ -156,7 +172,7 @@ Browser automation can lead to restrictions. Use original content and clear musi
 Ubuntu/Debian, as root, 2 GB RAM (4 GB with subtitles):
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/WWS909/ClipFlow/main/install.sh) --en
+bash <(curl -fsSL https://raw.githubusercontent.com/WWS909/ClipFlow/main/install.sh) install --en
 ```
 
 Then open the bot → Start → the **ClipFlow** button. On the server: `shortsrelay`.
@@ -167,6 +183,25 @@ manage topics, send `/setup` there.
 Run `/menu` in the group to open the queue, accounts and topic links. In a
 channel topic, this menu can pause or resume just that channel. The Mini
 App's home screen also links to the connected Telegram group and topics.
+
+### Upgrade from 0.4.1
+
+Use the current installer from `main` for the first upgrade to 0.5.0 so the new backup checks run before replacing the code. Run the commands below as root for the standard installation in `/opt/shortsrelay`. For a custom directory, first set `export RELAY_DIR=/path/to/install`. Save local changes to tracked files before the installer replaces them with the Git version.
+
+**Back up PostgreSQL separately before starting.** The `-config.tar.gz` archive includes only local configuration and available session files. Version 0.5.0 widens Telegram ID columns at startup. On a large database, choose a quiet period because this can temporarily block writes.
+
+```bash
+(
+  set -e
+  script=$(mktemp)
+  trap 'rm -f "$script"' EXIT
+  curl -fsSL https://raw.githubusercontent.com/WWS909/ClipFlow/main/install.sh -o "$script"
+  bash "$script" update --en
+  shortsrelay status --en
+)
+```
+
+For SQLite, the installer saves a verified snapshot in `backups/`, including committed WAL changes. Archives exclude video files. Store them securely. If startup fails, the installer tries to restore the previous code and checks the running version. A code rollback leaves the database in its current state.
 
 ### Test a channel
 

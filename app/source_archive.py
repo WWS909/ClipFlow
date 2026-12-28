@@ -14,28 +14,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import auth, pipeline
-from .config import settings as env
-from .models import Account, Channel, Clip, Item, Member, Post
+from .models import Account, Channel, Clip, Item, Post
 
 # The media itself is streamed. Bound the metadata we hold during a download.
 MAX_PARTS = 2048
 MAX_POSTS = 8192
 MAX_TEXT = 16 * 1024 * 1024
-
-
-def _actor(iid: int, uid: int) -> str:
-    # The download URL can appear in a browser's history. Keep Telegram IDs out.
-    return hmac.new(env.secret_key.encode(), f"archive:{iid}:{uid}".encode(), hashlib.sha256).hexdigest()[:32]
-
-
-def _current_access(db: Session, iid: int, actor: str) -> list[int] | None:
-    for uid in env.owner_ids:
-        if hmac.compare_digest(_actor(iid, uid), actor):
-            return None
-    for uid, role, profiles in db.execute(select(Member.tg_id, Member.role, Member.profiles)):
-        if hmac.compare_digest(_actor(iid, uid), actor) and auth.allowed(role, "viewer"):
-            return [int(x) for x in profiles] if profiles else None
-    raise HTTPException(403, "access changed")
 
 
 @dataclass
@@ -139,7 +123,8 @@ def preview(db: Session, item: Item, user: dict) -> dict:
     result = {"parts": archive.parts, "videos": archive.videos, "covers": archive.covers,
               "captions": archive.captions, "file": None}
     if archive.videos:
-        ident = f"{item.id}.{_actor(item.id, int(user['id']))}.{archive.revision()}"
+        actor = auth.download_actor(f"archive:{item.id}", int(user["id"]))
+        ident = f"{item.id}.{actor}.{archive.revision()}"
         result["file"] = {"name": archive.name, "size": bundle.length(archive.entries, snapshots=archive.snapshots),
                           "url": api.sign("archive", ident, hours=1), "kind": "archive"}
     return result
@@ -153,7 +138,7 @@ def download(request: Request, db: Session, ident: str):
         iid = int(item_id)
     except ValueError:
         raise HTTPException(404, "no archive") from None
-    allowed = _current_access(db, iid, actor)
+    allowed = auth.download_scope(db, f"archive:{iid}", actor)
     item = db.get(Item, iid)
     channel = db.get(Channel, item.channel_id) if item else None
     if not channel or (allowed is not None and channel.profile_id not in allowed):

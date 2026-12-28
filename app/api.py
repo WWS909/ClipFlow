@@ -31,8 +31,8 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, contains_eager
 
-from . import (auth, browser, channel_checks, core, direct, farm, jobs, montage, pipeline, planner,
-               profiles, safety, scheduler, series, source_archive, sources, tg, updates, video_links)
+from . import (auth, browser, channel_checks, core, direct, edits, farm, jobs, montage, pipeline, planner,
+               profiles, safety, scheduler, series, source_archive, sources, stats, tg, updates, video_links)
 from .config import settings as env
 from .db import get_db, lock_schedule
 from .models import (Account, Asset, Channel, ChannelCheck, ChannelTarget, Clip, Event, Item, Member, Post, Preset,
@@ -86,6 +86,10 @@ def export_files(clip: Clip | None) -> list[dict]:
 @router.api_route("/media/{kind}/{ident}", methods=["GET", "HEAD"])
 def media(request: Request, kind: str, ident: str, e: int = 0, s: str = "", db: Session = Depends(get_db)):
     _check(kind, ident, e, s)
+    if kind in edits.KINDS:
+        return edits.download(db, kind, ident)
+    if kind == "stats":
+        return _csv_download(db, ident)
     if kind == "archive":
         return source_archive.download(request, db, ident)
     path: str = ""
@@ -195,6 +199,7 @@ def post_view(db: Session, p: Post, *, metadata: tuple[str, bool, bool] | None =
         title = item.title if item else ""
     else:
         title, enabled, earlier = metadata
+    views, likes, comments = stats.metrics(p)
     acc = p.account
     alive = bool(clip and Path(clip.path).exists())
     wait = ""
@@ -220,7 +225,7 @@ def post_view(db: Session, p: Post, *, metadata: tuple[str, bool, bool] | None =
             "checking_tiktok": pipeline.checking_tiktok(p),
             "tracking_tiktok_draft": p.status == "draft" and p.tiktok_check_until > now(),
             "url": p.remote_url, "title": title,
-            "has_metrics": bool(p.stats_at and (p.stats_at == p.stats_attempt_at or p.views)),
+            "has_metrics": views is not None, "likes_known": likes is not None, "comments_known": comments is not None,
             "views": p.views, "likes": p.likes, "comments": p.comments,
             "part": clip.part if clip else 1, "parts": clip.parts if clip else 1,
             "duration": clip.duration if clip else 0,
@@ -252,11 +257,18 @@ def me(user: dict = Depends(viewer), db: Session = Depends(get_db)):
 @router.get("/api/app/home")
 def home(user: dict = Depends(viewer), db: Session = Depends(get_db)):
     ids = auth.profile_filter(user)
+    tz = core.tz(db)
+    filters = []
+    if ids is not None:
+        filters.append(Channel.profile_id.in_(ids))
+    if user.get("_allowed") is not None:
+        filters.append(Post.account_id.in_(select(Account.id).where(Account.profile_id.in_(user["_allowed"]))))
+
     def posts_q(*where):
-        q = select(Post).join(Channel, Post.channel_id == Channel.id).where(*where)
-        return q if ids is None else q.where(Channel.profile_id.in_(ids))
-    counts = dict(db.execute(scoped(select(Post.status, func.count(Post.id)).join(
-        Channel, Post.channel_id == Channel.id), Channel.profile_id, user).group_by(Post.status)).all())
+        return select(Post).join(Channel, Post.channel_id == Channel.id).where(*filters, *where)
+
+    counts = dict(db.execute(select(Post.status, func.count(Post.id)).join(
+        Channel, Post.channel_id == Channel.id).where(*filters).group_by(Post.status)).all())
     upcoming = db.scalars(posts_q(Post.status == "scheduled", Channel.enabled.is_(True), ~pipeline.waiting_for_part(),
                                   Account.paused.is_(False), Account.cooldown_until <= now(),
                                   Account.status.not_in(pipeline.UNAVAILABLE_ACCOUNTS))
@@ -298,11 +310,7 @@ def home(user: dict = Depends(viewer), db: Session = Depends(get_db)):
     free = pipeline.free_space_mb()
     if free and free < 2048:
         warnings.append({"code": "disk", "arg": f"{free} MB"})
-    week = now() - 7 * 86400
-    views = db.scalar(select(func.coalesce(func.sum(Post.views), 0)).select_from(Post).join(
-        Channel, Post.channel_id == Channel.id).where(
-        Post.status == "published", Post.published_at >= week,
-        *([Channel.profile_id.in_(ids)] if ids is not None else []))) or 0
+    views, measured = stats.week_views(db, ids, allowed_profiles=user.get("_allowed"), tz=tz)
     # Account health breakdown for the farm dashboard: one bucket each so
     # the app can show a colour-coded row at a glance.
     health = {"ok": 0, "expired": 0, "cooldown": 0, "paused": 0, "low_reach": 0, "new": 0}
@@ -329,11 +337,11 @@ def home(user: dict = Depends(viewer), db: Session = Depends(get_db)):
             scoped(select(Channel.id), Channel.profile_id, user).subquery())) or 0,
         "accounts": len(accounts),
         "health": health,
-        "views_week": int(views),
+        "views_week": int(views), "measured_week": measured,
         "upcoming": [post_view(db, p) for p in upcoming],
         "recent": [post_view(db, p) for p in recent],
         "working": working, "publishing": bool(jobs.CURRENT.get("publish")),
-        "warnings": warnings, "tz": core.tz(db).key, "now": now(),
+        "warnings": warnings, "tz": tz.key, "now": now(),
         "group_connected": connected,
     }
 
@@ -892,6 +900,34 @@ def queue_filters(user: dict = Depends(viewer), db: Session = Depends(get_db)):
 @router.post("/api/app/queue/series")
 def series_plan(body: series.Plan, user: dict = Depends(editor), db: Session = Depends(get_db)):
     return series.arrange(db, user, body)
+
+
+# ------------------------------------------------------------------ private clip exports
+@router.get("/api/app/clips/{cid}/edit")
+def edit_source(cid: int, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    return edits.source(db, user, cid)
+
+
+@router.post("/api/app/clips/{cid}/edit", status_code=202)
+def edit_submit(cid: int, body: edits.Edit, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    return edits.submit(db, user, cid, body)
+
+
+@router.get("/api/app/edits")
+def edit_list(offset: int = Query(0, ge=0), clip: int = Query(0, ge=0),
+              user: dict = Depends(editor), db: Session = Depends(get_db)):
+    return edits.recent(db, user, offset, clip)
+
+
+@router.get("/api/app/edits/{jid}")
+def edit_details(jid: str, response: Response, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    return edits.detail(db, user, jid)
+
+
+@router.delete("/api/app/edits/{jid}")
+def edit_delete(jid: str, user: dict = Depends(editor), db: Session = Depends(get_db)):
+    return edits.remove(db, user, jid)
 
 
 @router.get("/api/app/posts/{pid}")
@@ -1641,20 +1677,57 @@ def asset_delete(aid: int, user: dict = Depends(editor), db: Session = Depends(g
 
 
 # ------------------------------------------------------------------ statistics
+def _csv_name(days: int, platform: str, end: str) -> str:
+    return f"ClipFlow-{platform or 'all'}-{days}d-{end}.csv"
+
+
+def _csv_download(db: Session, ident: str) -> Response:
+    # Telegram's native download manager cannot set an initData header.
+    # A link is bound to the issuing member, profile, date and platform.
+    from datetime import datetime
+    try:
+        actor, profile, value, platform, lang, end = ident.split(".")
+        days, current = int(value), int(profile)
+    except ValueError:
+        raise HTTPException(404, "unknown report") from None
+    if platform == "all":
+        platform = ""
+    if not 1 <= days <= 90 or platform not in ("", "tiktok", "youtube") or lang not in ("ru", "en"):
+        raise HTTPException(404, "unknown report")
+    zone = core.tz(db)
+    if datetime.fromtimestamp(now(), zone).date().isoformat() != end:
+        raise HTTPException(409, "refresh report")
+    allowed = auth.download_scope(db, f"stats:{current}:{zone.key}", actor, bind_profiles=True)
+    if current and allowed is not None and current not in allowed:
+        raise HTTPException(403, "access changed")
+    data = stats.export_csv(db, days, [current] if current else allowed, platform, lang, allowed_profiles=allowed)
+    name = _csv_name(days, platform, end)
+    return Response(data, media_type="text/csv", headers={
+        "Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "private, no-store",
+        "Access-Control-Allow-Origin": "https://web.telegram.org"})
+
+
 @router.get("/api/app/stats")
-def stats_get(days: int = Query(7, ge=1, le=90), user: dict = Depends(viewer), db: Session = Depends(get_db)):
-    from . import stats
-    return stats.summary(db, days, auth.profile_filter(user))
+def stats_get(response: Response, days: int = Query(7, ge=1, le=90),
+              platform: str = Query("", pattern="^(tiktok|youtube)?$"),
+              user: dict = Depends(viewer), db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    current, allowed = user.get("_profile", 0), user.get("_allowed")
+    data = stats.summary(db, days, auth.profile_filter(user), platform, allowed_profiles=allowed)
+    end, lang = data["end"], core.lang(db)
+    actor = auth.download_actor(f"stats:{current}:{data['timezone']}", int(user["id"]), allowed or [])
+    ident = f"{actor}.{current}.{days}.{platform or 'all'}.{lang}.{end}"
+    data["csv"] = {"name": _csv_name(days, platform, end), "url": sign("stats", ident, hours=1)}
+    return data
 
 
 @router.post("/api/app/stats/refresh")
-async def stats_refresh(user: dict = Depends(editor)):
-    from . import stats
-
+async def stats_refresh(platform: str = Query("", pattern="^(tiktok|youtube)?$"), user: dict = Depends(editor)):
     def go():
         from .db import SessionLocal
         with SessionLocal() as s:
-            return stats.refresh(s, limit=40, pause=0.5, profile_ids=auth.profile_filter(user), force=True)
+            return stats.refresh(s, limit=40, pause=0.5, profile_ids=auth.profile_filter(user), force=True,
+                                 platform=platform, allowed_profiles=user.get("_allowed"))
     return {"updated": await asyncio.to_thread(go)}
 
 

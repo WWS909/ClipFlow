@@ -2,6 +2,9 @@
 
 ## 0.5.0 — 2026-12-28
 
+- Create clips up to three minutes long, step frame by frame to choose a cover, crop to 9:16, blur the background or mute audio. Personal MP4 and JPEG exports stay in More → My clips for 24 hours.
+- Compare 7, 30 and 90-day periods, filter by platform and export statistics as CSV. Unknown values stay distinct from measured zeros.
+- Restored `.env.example`. The installer verifies SQLite snapshots including WAL changes, code downloads and the running version after startup or rollback. Back up PostgreSQL separately.
 - Select up to 10 videos from a device, edit titles and pause between files. Check upload receipts after a connection failure before resending a video.
 - Watch rendered parts from the source and download all available parts, covers and per-account captions in one ZIP.
 - Show file retention on each source, recheck pending work before cleanup and restart retention after failed attempts. Startup adds `items.last_attempt_at` with 0 for existing records.
