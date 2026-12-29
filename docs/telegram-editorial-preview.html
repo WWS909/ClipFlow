@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ClipFlow — редакционный план Telegram</title>
+<style>
+:root{color-scheme:dark;--bg:#050506;--panel:#0f0f12;--line:#292930;--text:#f1f1ee;--muted:#9e9ea7;--accent:#d4ff3a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,sans-serif}main{max-width:680px;margin:auto;padding:22px 16px 44px}h1{font-size:27px;margin:8px 0}h2{font-size:17px;margin:0 0 12px}.brand{font-size:12px;font-weight:800;letter-spacing:.15em;color:var(--accent)}.muted,small{color:var(--muted)}section{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:16px;margin:20px 0}label{display:block;color:var(--muted);margin:12px 0 5px}input,select,textarea,button{font:inherit;color:var(--text);border:1px solid var(--line);border-radius:10px;background:#16161a;padding:10px;max-width:100%}input:not([type=checkbox]),select,textarea{width:100%}textarea{resize:vertical;min-height:90px}button{cursor:pointer;font-weight:650}button.primary{background:var(--accent);color:#0a0d00;border-color:var(--accent)}button:disabled{opacity:.4;cursor:not-allowed}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.item{border-top:1px solid var(--line);padding:12px 0}.item:first-child{border:0}.item p{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}.pill{font-size:12px;color:var(--accent)}#status{min-height:24px;color:var(--accent)}@media(max-width:420px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body><main>
+<div class="brand">CLIPFLOW / TELEGRAM</div>
+<h1>Редакционный план</h1>
+<p class="muted">Локальный прототип: подготовка и проверка публикаций своих каналов. Не подключает аккаунты и не отправляет сообщения.</p>
+<section><h2>Профили редакции</h2>
+<label for="profiles">Выбрать профиль</label><select id="profiles"></select>
+<form id="profile-form">
+<label for="name">Название профиля</label><input id="name" required maxlength="80" placeholder="Основной канал">
+<label for="zone">Часовой пояс</label><select id="zone"><option>Europe/Moscow</option><option>UTC</option><option>Europe/Berlin</option><option>Asia/Yekaterinburg</option><option>America/New_York</option></select>
+<label for="signature">Подпись редакции</label><textarea id="signature" maxlength="300" placeholder="Необязательно"></textarea>
+<label><input type="checkbox" id="active" checked> Активен в редакционном плане</label>
+<div class="actions"><button class="primary" type="submit">Сохранить профиль</button><button id="new-profile" type="button">Новый профиль</button></div>
+</form></section>
+<section><h2>Черновик публикации</h2>
+<form id="draft-form">
+<label for="title">Название</label><input id="title" required maxlength="120">
+<label for="body">Текст</label><textarea id="body" required maxlength="4000"></textarea>
+<label for="date">Плановая дата проверки</label><input type="datetime-local" id="date" required>
+<p class="muted"><small id="zone-hint"></small></p>
+<div class="actions"><button class="primary" type="submit" id="save-draft">Добавить в план</button></div>
+</form></section>
+<section><h2>План выбранного профиля</h2><div id="drafts"></div></section>
+<p id="status" role="status" aria-live="polite"></p><button id="reset" type="button">Очистить локальные данные</button>
+</main>
+<script>
+"use strict";
+const key="clipflow.editorial.telegram.v1";
+const el=id=>document.getElementById(id);
+let data={profiles:[],drafts:[]}, selected="";
+function load(){
+  try {const raw=JSON.parse(localStorage.getItem(key)||"null");if(raw&&Array.isArray(raw.profiles)&&Array.isArray(raw.drafts))data=raw;}
+  catch {el("status").textContent="Не удалось прочитать локальные данные.";}
+}
+function persist(next){
+  try {localStorage.setItem(key,JSON.stringify(next));data=next;return true;}
+  catch {el("status").textContent="Не удалось сохранить данные браузера.";return false;}
+}
+function profile(){return data.profiles.find(p=>p.id===selected);}
+function node(tag,text){const n=document.createElement(tag);n.textContent=text;return n;}
+function render(){
+  const list=el("profiles");list.replaceChildren();
+  const empty=new Option("Новый профиль","");list.add(empty);
+  for(const p of data.profiles)list.add(new Option(p.name+(p.active?"":" · пауза"),p.id));
+  list.value=selected;
+  const p=profile();
+  el("name").value=p?.name||"";el("zone").value=p?.zone||"Europe/Moscow";el("signature").value=p?.signature||"";el("active").checked=p?.active??true;
+  el("zone-hint").textContent=p?"Время проверки: "+p.zone+". Автоматической отправки нет.":"Сначала сохрани профиль.";
+  el("save-draft").disabled=!p?.active;
+  const drafts=el("drafts");drafts.replaceChildren();
+  const rows=data.drafts.filter(d=>d.profileId===selected).sort((a,b)=>a.date.localeCompare(b.date));
+  if(!rows.length)drafts.append(node("p","Пока нет черновиков."));
+  for(const d of rows){
+    const box=node("article","");box.className="item";
+    box.append(node("strong",d.title),node("p",d.date.replace("T"," ")+" · "+d.zone),node("p",d.body+(d.signature?"\n\n"+d.signature:"")));
+    const state=node("p",d.reviewed?"Проверен вручную":"Ожидает проверки");state.className="pill";box.append(state);
+    const bar=node("div","");bar.className="actions";
+    for(const [label,action] of [[d.reviewed?"Вернуть на проверку":"Отметить проверенным","review"],["Удалить","delete"]]){
+      const b=node("button",label);b.type="button";b.onclick=()=>{
+        if(action==="delete"&&!confirm("Удалить черновик?"))return;
+        const next={...data,drafts:action==="delete"?data.drafts.filter(x=>x.id!==d.id):data.drafts.map(x=>x.id===d.id?{...x,reviewed:!x.reviewed}:x)};
+        if(persist(next))render();
+      };bar.append(b);
+    }box.append(bar);drafts.append(box);
+  }
+}
+function uid(){return globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);}
+el("profiles").onchange=()=>{selected=el("profiles").value;render();};
+el("new-profile").onclick=()=>{selected="";render();el("name").focus();};
+el("profile-form").onsubmit=e=>{
+  e.preventDefault();const name=el("name").value.trim();if(!name)return;
+  const p={id:selected||uid(),name,zone:el("zone").value,signature:el("signature").value.trim(),active:el("active").checked};
+  const next={...data,profiles:[...data.profiles.filter(x=>x.id!==p.id),p]};
+  if(persist(next)){selected=p.id;render();el("status").textContent="Профиль сохранён.";}
+};
+el("draft-form").onsubmit=e=>{
+  e.preventDefault();const p=profile();if(!p?.active)return;
+  const title=el("title").value.trim(),body=el("body").value.trim(),date=el("date").value;
+  if(!title||!body||!date)return;
+  const d={id:uid(),profileId:p.id,title,body,date,zone:p.zone,signature:p.signature,reviewed:false};
+  if(persist({...data,drafts:[...data.drafts,d]})){e.target.reset();render();el("status").textContent="Черновик добавлен. Отправки не было.";}
+};
+el("reset").onclick=()=>{if(confirm("Удалить все локальные профили и черновики?")&&persist({profiles:[],drafts:[]})){selected="";render();el("status").textContent="Данные очищены.";}};
+load();selected=data.profiles[0]?.id||"";render();
+</script></body></html>
