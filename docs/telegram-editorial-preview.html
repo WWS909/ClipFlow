@@ -7,89 +7,159 @@
 <style>
 :root{color-scheme:dark;--bg:#050506;--panel:#0f0f12;--line:#292930;--text:#f1f1ee;--muted:#9e9ea7;--accent:#d4ff3a}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,sans-serif}main{max-width:680px;margin:auto;padding:22px 16px 44px}h1{font-size:27px;margin:8px 0}h2{font-size:17px;margin:0 0 12px}.brand{font-size:12px;font-weight:800;letter-spacing:.15em;color:var(--accent)}.muted,small{color:var(--muted)}section{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:16px;margin:20px 0}label{display:block;color:var(--muted);margin:12px 0 5px}input,select,textarea,button{font:inherit;color:var(--text);border:1px solid var(--line);border-radius:10px;background:#16161a;padding:10px;max-width:100%}input:not([type=checkbox]),select,textarea{width:100%}textarea{resize:vertical;min-height:90px}button{cursor:pointer;font-weight:650}button.primary{background:var(--accent);color:#0a0d00;border-color:var(--accent)}button:disabled{opacity:.4;cursor:not-allowed}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.item{border-top:1px solid var(--line);padding:12px 0}.item:first-child{border:0}.item p{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}.pill{font-size:12px;color:var(--accent)}#status{min-height:24px;color:var(--accent)}@media(max-width:420px){.grid{grid-template-columns:1fr}}
+.summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:16px}.metric{background:#16161a;border:1px solid var(--line);border-radius:12px;padding:12px 8px;text-align:center}.metric strong{display:block;font-size:24px;line-height:1.25}.metric small{font-size:11px}.item h3{font-size:16px;margin:0}.item .meta{font-size:12px;color:var(--muted)}.toolbar{display:grid;grid-template-columns:1fr 1fr;gap:10px}.toolbar label:first-child{grid-column:1/-1}.toolbar label{margin:0}.toolbar input,.toolbar select{margin-top:5px}.preview{background:#16161a;border:1px solid var(--line);padding:12px;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px;min-height:52px}.note{margin:10px 0 0;font-size:12px}.danger{color:#ff8a80}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}[hidden]{display:none!important}@media(prefers-reduced-motion:no-preference){button{transition:background .15s,border-color .15s}button:hover:not(:disabled){border-color:var(--accent)}}
 </style>
 </head>
 <body><main>
 <div class="brand">CLIPFLOW / TELEGRAM</div>
 <h1>Редакционный план</h1>
 <p class="muted">Локальный прототип: подготовка и проверка публикаций своих каналов. Не подключает аккаунты и не отправляет сообщения.</p>
+<div class="summary" aria-label="Состояние плана"><div class="metric"><strong id="total">0</strong><small>Черновики</small></div><div class="metric"><strong id="pending">0</strong><small>На проверке</small></div><div class="metric"><strong id="reviewed">0</strong><small>Проверены</small></div></div>
 <section><h2>Профили редакции</h2>
 <label for="profiles">Выбрать профиль</label><select id="profiles"></select>
 <form id="profile-form">
 <label for="name">Название профиля</label><input id="name" required maxlength="80" placeholder="Основной канал">
 <label for="zone">Часовой пояс</label><select id="zone"><option>Europe/Moscow</option><option>UTC</option><option>Europe/Berlin</option><option>Asia/Yekaterinburg</option><option>America/New_York</option></select>
 <label for="signature">Подпись редакции</label><textarea id="signature" maxlength="300" placeholder="Необязательно"></textarea>
+<label for="view">Показывать по умолчанию</label><select id="view"><option value="all">Все черновики</option><option value="pending">На проверке</option><option value="reviewed">Проверенные</option></select>
 <label><input type="checkbox" id="active" checked> Активен в редакционном плане</label>
 <div class="actions"><button class="primary" type="submit">Сохранить профиль</button><button id="new-profile" type="button">Новый профиль</button></div>
 </form></section>
-<section><h2>Черновик публикации</h2>
+<section><h2 id="draft-heading">Черновик публикации</h2>
 <form id="draft-form">
 <label for="title">Название</label><input id="title" required maxlength="120">
 <label for="body">Текст</label><textarea id="body" required maxlength="4000"></textarea>
 <label for="date">Плановая дата проверки</label><input type="datetime-local" id="date" required>
 <p class="muted"><small id="zone-hint"></small></p>
-<div class="actions"><button class="primary" type="submit" id="save-draft">Добавить в план</button></div>
+<label for="preview">Предпросмотр текста</label><div id="preview" class="preview" role="region" aria-label="Предпросмотр текста">Введите текст черновика.</div><div id="count" class="note muted"></div>
+<div class="actions"><button class="primary" type="submit" id="save-draft">Добавить в план</button><button type="button" id="cancel-edit" hidden>Отменить правки</button></div>
 </form></section>
-<section><h2>План выбранного профиля</h2><div id="drafts"></div></section>
+<section><h2>План выбранного профиля</h2>
+<div class="toolbar"><label>Поиск<input id="search" type="search" placeholder="Название или текст"></label><label>Статус<select id="filter"><option value="all">Все</option><option value="pending">На проверке</option><option value="reviewed">Проверенные</option></select></label><label>Дата проверки<input id="day" type="date"></label></div>
+<div class="actions"><button type="button" id="clear-filters">Сбросить фильтры</button></div>
+<p id="visible-count" class="note muted"></p><div id="drafts"></div></section>
 <p id="status" role="status" aria-live="polite"></p><button id="reset" type="button">Очистить локальные данные</button>
 </main>
 <script>
 "use strict";
 const key="clipflow.editorial.telegram.v1";
 const el=id=>document.getElementById(id);
-let data={profiles:[],drafts:[]}, selected="";
+const views=["all","pending","reviewed"];
+let data={profiles:[],drafts:[]},selected="",editing="";
 function load(){
-  try {const raw=JSON.parse(localStorage.getItem(key)||"null");if(raw&&Array.isArray(raw.profiles)&&Array.isArray(raw.drafts))data=raw;}
-  catch {el("status").textContent="Не удалось прочитать локальные данные.";}
+  try{
+    const raw=JSON.parse(localStorage.getItem(key)||"null");
+    if(raw&&Array.isArray(raw.profiles)&&Array.isArray(raw.drafts))data=raw;
+  }catch{status("Не удалось прочитать локальные данные.");}
 }
+function status(message){el("status").textContent=message;}
 function persist(next){
-  try {localStorage.setItem(key,JSON.stringify(next));data=next;return true;}
-  catch {el("status").textContent="Не удалось сохранить данные браузера.";return false;}
+  try{localStorage.setItem(key,JSON.stringify(next));data=next;return true;}
+  catch{status("Не удалось сохранить данные браузера.");return false;}
 }
 function profile(){return data.profiles.find(p=>p.id===selected);}
 function node(tag,text){const n=document.createElement(tag);n.textContent=text;return n;}
-function render(){
+function uid(){return globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);}
+function draftSignature(){return data.drafts.find(d=>d.id===editing&&d.profileId===selected)?.signature??profile()?.signature??"";}
+function preview(){
+  const body=el("body").value;
+  const signature=draftSignature();
+  const full=body+(body&&signature?"\n\n"+signature:"");
+  el("preview").textContent=full||"Введите текст черновика.";
+  el("count").textContent=Array.from(body).length+" / 4000 символов текста";
+}
+function renderProfile(){
   const list=el("profiles");list.replaceChildren();
-  const empty=new Option("Новый профиль","");list.add(empty);
+  list.add(new Option("Новый профиль",""));
   for(const p of data.profiles)list.add(new Option(p.name+(p.active?"":" · пауза"),p.id));
   list.value=selected;
   const p=profile();
-  el("name").value=p?.name||"";el("zone").value=p?.zone||"Europe/Moscow";el("signature").value=p?.signature||"";el("active").checked=p?.active??true;
-  el("zone-hint").textContent=p?"Время проверки: "+p.zone+". Автоматической отправки нет.":"Сначала сохрани профиль.";
+  el("name").value=p?.name||"";
+  el("zone").value=p?.zone||"Europe/Moscow";
+  el("signature").value=p?.signature||"";
+  el("view").value=views.includes(p?.view)?p.view:"all";
+  el("active").checked=p?.active??true;
+}
+function renderForm(){
+  const p=profile(),d=data.drafts.find(d=>d.id===editing&&d.profileId===selected);
+  el("zone-hint").textContent=p?"Дата проверки: "+(d?.zone||p.zone)+". Автоматической отправки нет.":"Сначала сохрани профиль.";
   el("save-draft").disabled=!p?.active;
+  el("save-draft").textContent=editing?"Сохранить правки":"Добавить в план";
+  el("draft-heading").textContent=editing?"Редактирование черновика":"Черновик публикации";
+  el("cancel-edit").hidden=!editing;
+  preview();
+}
+function clearDraft(){
+  editing="";el("title").value="";el("body").value="";el("date").value="";renderForm();
+}
+function startEdit(d){
+  editing=d.id;el("title").value=d.title;el("body").value=d.body;el("date").value=d.date;renderForm();el("title").focus();
+}
+function resetFilters(useDefault=true){
+  el("search").value="";el("day").value="";
+  el("filter").value=useDefault&&views.includes(profile()?.view)?profile().view:"all";
+}
+function selectProfile(id){
+  if(id!==selected&&editing&&!confirm("Закрыть редактирование без сохранения?")){el("profiles").value=selected;return;}
+  selected=id;renderProfile();clearDraft();resetFilters();renderList();
+}
+function renderList(){
   const drafts=el("drafts");drafts.replaceChildren();
-  const rows=data.drafts.filter(d=>d.profileId===selected).sort((a,b)=>a.date.localeCompare(b.date));
-  if(!rows.length)drafts.append(node("p","Пока нет черновиков."));
+  const all=data.drafts.filter(d=>d.profileId===selected);
+  const reviewed=all.filter(d=>d.reviewed).length;
+  el("total").textContent=String(all.length);el("pending").textContent=String(all.length-reviewed);el("reviewed").textContent=String(reviewed);
+  const query=el("search").value.trim().toLocaleLowerCase(),filter=el("filter").value,day=el("day").value;
+  const rows=all.filter(d=>(!query||(d.title+" "+d.body).toLocaleLowerCase().includes(query))&&
+    (filter==="all"||(filter==="reviewed"?d.reviewed:!d.reviewed))&&(!day||d.date.slice(0,10)===day))
+    .sort((a,b)=>a.date.localeCompare(b.date));
+  el("visible-count").textContent="Показано "+rows.length+" из "+all.length;
+  if(!rows.length){drafts.append(node("p",all.length?"Нет записей по этим фильтрам.":"Пока нет черновиков."));return;}
   for(const d of rows){
     const box=node("article","");box.className="item";
-    box.append(node("strong",d.title),node("p",d.date.replace("T"," ")+" · "+d.zone),node("p",d.body+(d.signature?"\n\n"+d.signature:"")));
+    const meta=node("p",d.date.replace("T"," ")+" · "+d.zone);meta.className="meta";
+    box.append(node("h3",d.title),meta,node("p",d.body+(d.signature?"\n\n"+d.signature:"")));
     const state=node("p",d.reviewed?"Проверен вручную":"Ожидает проверки");state.className="pill";box.append(state);
     const bar=node("div","");bar.className="actions";
-    for(const [label,action] of [[d.reviewed?"Вернуть на проверку":"Отметить проверенным","review"],["Удалить","delete"]]){
-      const b=node("button",label);b.type="button";b.onclick=()=>{
+    for(const [label,action] of [["Редактировать","edit"],[d.reviewed?"Вернуть на проверку":"Отметить проверенным","review"],["Удалить","delete"]]){
+      const b=node("button",label);b.type="button";
+      if(action==="edit")b.disabled=!profile()?.active;
+      if(action==="delete")b.className="danger";
+      b.onclick=()=>{
+        if(action==="edit"){if(editing&&editing!==d.id&&!confirm("Закрыть редактирование без сохранения?"))return;startEdit(d);return;}
         if(action==="delete"&&!confirm("Удалить черновик?"))return;
         const next={...data,drafts:action==="delete"?data.drafts.filter(x=>x.id!==d.id):data.drafts.map(x=>x.id===d.id?{...x,reviewed:!x.reviewed}:x)};
-        if(persist(next))render();
+        if(persist(next)){
+          if(action==="delete"&&editing===d.id)clearDraft();
+          status(action==="delete"?"Черновик удалён.":"Статус проверки обновлён.");renderList();
+        }
       };bar.append(b);
     }box.append(bar);drafts.append(box);
   }
 }
-function uid(){return globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);}
-el("profiles").onchange=()=>{selected=el("profiles").value;render();};
-el("new-profile").onclick=()=>{selected="";render();el("name").focus();};
+el("profiles").onchange=()=>selectProfile(el("profiles").value);
+el("new-profile").onclick=()=>{selectProfile("");if(!selected)el("name").focus();};
 el("profile-form").onsubmit=e=>{
   e.preventDefault();const name=el("name").value.trim();if(!name)return;
-  const p={id:selected||uid(),name,zone:el("zone").value,signature:el("signature").value.trim(),active:el("active").checked};
-  const next={...data,profiles:[...data.profiles.filter(x=>x.id!==p.id),p]};
-  if(persist(next)){selected=p.id;render();el("status").textContent="Профиль сохранён.";}
+  const p={id:selected||uid(),name,zone:el("zone").value,signature:el("signature").value.trim(),active:el("active").checked,view:el("view").value};
+  const exists=data.profiles.some(x=>x.id===p.id);
+  const next={...data,profiles:exists?data.profiles.map(x=>x.id===p.id?p:x):[...data.profiles,p]};
+  if(persist(next)){selected=p.id;renderProfile();renderForm();resetFilters();renderList();status("Профиль сохранён.");}
 };
+el("body").oninput=preview;
+el("cancel-edit").onclick=()=>{if(confirm("Отменить несохранённые правки?"))clearDraft();};
+el("search").oninput=renderList;el("filter").onchange=renderList;el("day").onchange=renderList;
+el("clear-filters").onclick=()=>{resetFilters(false);renderList();};
 el("draft-form").onsubmit=e=>{
   e.preventDefault();const p=profile();if(!p?.active)return;
   const title=el("title").value.trim(),body=el("body").value.trim(),date=el("date").value;
   if(!title||!body||!date)return;
-  const d={id:uid(),profileId:p.id,title,body,date,zone:p.zone,signature:p.signature,reviewed:false};
-  if(persist({...data,drafts:[...data.drafts,d]})){e.target.reset();render();el("status").textContent="Черновик добавлен. Отправки не было.";}
+  const old=data.drafts.find(d=>d.id===editing&&d.profileId===p.id);
+  if(editing&&!old){status("Черновик больше не существует.");clearDraft();return;}
+  const d={id:old?.id||uid(),profileId:p.id,title,body,date,zone:old?.zone??p.zone,signature:old?.signature??p.signature,reviewed:false};
+  if(persist({...data,drafts:old?data.drafts.map(x=>x.id===old.id?d:x):[...data.drafts,d]})){
+    clearDraft();renderList();status(old?"Правки сохранены. Нужна повторная проверка.":"Черновик добавлен в редакционный план.");
+  }
 };
-el("reset").onclick=()=>{if(confirm("Удалить все локальные профили и черновики?")&&persist({profiles:[],drafts:[]})){selected="";render();el("status").textContent="Данные очищены.";}};
-load();selected=data.profiles[0]?.id||"";render();
+el("reset").onclick=()=>{if(confirm("Удалить все локальные профили и черновики?")&&persist({profiles:[],drafts:[]})){editing="";selectProfile("");status("Данные очищены.");}};
+load();selectProfile(data.profiles[0]?.id||"");
 </script></body></html>
